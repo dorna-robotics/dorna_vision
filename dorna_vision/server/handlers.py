@@ -175,6 +175,11 @@ def camera_info(session, args):
             out["wb"] = cam.white_balance_info()
         except Exception as ex:
             out["wb"] = {"error": str(ex)}
+    # Session heals (Hikrobot): how many times the camera's session had
+    # to be rebuilt, and the latest — a camera that needs them has a
+    # cable, a switch port or a PoE budget to look at.
+    if hasattr(cam, "heals"):
+        out["heals"] = {"count": cam.heals, "last": cam.last_heal}
     # Stream health (GigE): frames/packets received vs lost since the
     # session started, and the pacing in effect. A camera whose
     # recv_frames stops climbing is dead, whatever the link load says.
