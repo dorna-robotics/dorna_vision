@@ -127,10 +127,15 @@ class CameraPool(object):
                 cam = self._cameras[serial_number]
                 # Idempotent hit: the camera keeps its running connection,
                 # but RUNTIME-applyable authored intent must still win —
-                # a workspace's camera_cfg focus/wb pin cannot be silently
-                # ignored just because the GUI (or a prior client) pooled
-                # the camera first. Stream/mode changes still need a
-                # remove/re-add; those genuinely re-open the device.
+                # a workspace's camera_cfg focus / wb / exposure / gain
+                # cannot be silently ignored just because the GUI (or a
+                # prior client, or this project's last launch) pooled the
+                # camera first. Exposure and gain apply when the caller
+                # STATES them: a number pins it, None is the camera's auto
+                # (camera_cfg's explicit "auto"); a caller that leaves the
+                # key out (the GUI's Add: serial only) leaves it as it is.
+                # Stream/mode changes still need a remove/re-add; those
+                # genuinely re-open the device.
                 for key, method in (("focus", "focus_apply"),
                                     ("wb", "white_balance")):
                     cfg = connect_kwargs.get(key)
@@ -141,6 +146,20 @@ class CameraPool(object):
                             log.exception(
                                 "CameraPool: applying %s to pooled %s failed",
                                 key, serial_number)
+                for key, pin, auto in (("exposure", "set_exposure", "auto_exposure"),
+                                       ("gain", "set_gain", "auto_gain")):
+                    if key not in connect_kwargs or not hasattr(cam, pin):
+                        continue
+                    value = connect_kwargs[key]
+                    try:
+                        if value is None:
+                            getattr(cam, auto)(True)
+                        else:
+                            getattr(cam, pin)(value)
+                    except Exception:
+                        log.exception(
+                            "CameraPool: applying %s=%r to pooled %s failed",
+                            key, value, serial_number)
                 return cam
 
             if (ctype == "hikrobot"
