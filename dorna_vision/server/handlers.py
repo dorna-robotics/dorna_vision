@@ -180,6 +180,10 @@ def camera_info(session, args):
     # cable, a switch port or a PoE budget to look at.
     if hasattr(cam, "heals"):
         out["heals"] = {"count": cam.heals, "last": cam.last_heal}
+    # Why the camera is on a temporary address (the GigE rescue could not
+    # hand it back to its DHCP reservation), or None.
+    if hasattr(cam, "address_note"):
+        out["address_note"] = cam.address_note
     # Stream health (GigE): frames/packets received vs lost since the
     # session started, and the pacing in effect. A camera whose
     # recv_frames stops climbing is dead, whatever the link load says.
