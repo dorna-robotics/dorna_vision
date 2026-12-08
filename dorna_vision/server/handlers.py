@@ -434,32 +434,33 @@ def detection_add(session, args, data=None):
     robot_host = args.pop("robot_host", None)
 
     tmp_path = None
-    if data:
-        # The model's type and engine, from the pickle: the cmd is its
-        # meta.type when the caller didn't pre-set one — the GUI just
-        # hands us a model file without asking the user "is this OD or
-        # SEG or KP…?"; the answer is baked into the pickle by training.
-        # A file that is no model is refused here, with what it is.
-        import pickle
-        from dorna_vision.ai import model_info
-        model = model_info(pickle.loads(data))
-        det_pkg = dict(args.get("detection") or {})
-        if "cmd" not in det_pkg:
-            det_pkg["cmd"] = model["type"]
-        # Pick a sensible suffix from the existing path hint, else .pkl
-        suffix = ".pkl"
-        hint = det_pkg.get("path") or ""
-        ext = os.path.splitext(str(hint))[1]
-        if ext:
-            suffix = ext
-        fd, tmp_path = tempfile.mkstemp(prefix="dorna_vision_model_", suffix=suffix)
-        os.close(fd)
-        with open(tmp_path, "wb") as f:
-            f.write(data)
-        det_pkg["path"] = tmp_path
-        args["detection"] = det_pkg
-
     try:
+        if data:
+            # The model's type and engine, from the pickle: the cmd is its
+            # meta.type when the caller didn't pre-set one — the GUI just
+            # hands us a model file without asking the user "is this OD or
+            # SEG or KP…?"; the answer is baked into the pickle by training.
+            # A file that is no model is refused here, with what it is.
+            import pickle
+            from dorna_vision.ai import model_info
+            model = model_info(pickle.loads(data))
+            det_pkg = dict(args.get("detection") or {})
+            if "cmd" not in det_pkg:
+                det_pkg["cmd"] = model["type"]
+            # Pick a sensible suffix from the existing path hint, else .pkl
+            suffix = ".pkl"
+            hint = det_pkg.get("path") or ""
+            ext = os.path.splitext(str(hint))[1]
+            if ext:
+                suffix = ext
+            # Inside the try: a write that fails (a full or failing
+            # disk) still has its file removed by the finally.
+            fd, tmp_path = tempfile.mkstemp(prefix="dorna_vision_model_", suffix=suffix)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            det_pkg["path"] = tmp_path
+            args["detection"] = det_pkg
+
         session.detection_add(
             name=name,
             camera_serial_number=camera_serial_number,
@@ -501,9 +502,9 @@ def model_prepare(session, args, data=None):
 
     if data:
         fd, tmp_path = tempfile.mkstemp(prefix="dorna_vision_model_", suffix=".pkl")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        try:
+        try:                      # the write too: a failed write is removed
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
             return prepare(tmp_path)
         finally:
             os.unlink(tmp_path)
