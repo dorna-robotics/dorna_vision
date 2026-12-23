@@ -29,8 +29,11 @@ notebooks under training_notebooks/jetson/):
     CLS  — a linear head on a built-in backbone (DINOv3 ViT-S/16): one
            label per image. Its pickle carries no graph — see CLS.
     OCR  — PP-OCRv6: text lines and their text
+    FOREIGN_OBJECT — a frame against a reference frame: how different each
+           cell is (anything on the bench that the reference does not have)
 
-The built-in models — OCR and the classifier backbones — are the unit's,
+The built-in models — OCR, the classifier backbones and the foreign-object
+model — are the unit's,
 not a pickle's: fetch() downloads them (pinned, checksummed) and builds
 their engines, once per unit (the upgrade runs it).
 
@@ -876,12 +879,104 @@ def _download(url, path, sha256=None):
     os.replace(path + ".tmp", path)
 
 
+_FOREIGN_OBJECT_DIR = os.path.join(os.path.expanduser("~"), ".cache", "dorna_vision", "foreign_object")
+_FOREIGN_OBJECT = {
+    # One graph: input (2, 3, H, W) = [reference, current], each the camera frame at half size (the scale it was
+    # trained at), H and W multiples of 8; output "diff" (1, H/8, W/8): how different each cell is, 0..1.
+    # Trained without hand labels: a small network taught by DINOv3's patch differences on a recording of a
+    # person moving things on a bench, plus pasted cut-outs (scene-check-guide section 4.2).
+    "url": "https://github.com/dorna-robotics/dorna_vision/releases/download/foreign_object-v1/foreign_object.onnx",
+    "sha256": "2d9e96d9093b98c39b984c62eb05d0b275256c878ad267783686575196eaa0a4",
+    "input": {"format": "uint8-bgr", "channels": "bgr", "mean": [0.5, 0.5, 0.5], "std": [1.0, 1.0, 1.0]},
+    "profile": {"min": [2, 3, 64, 64], "opt": [2, 3, 1520, 2024], "max": [2, 3, 2048, 2752]},
+}
+
+
+def _foreign_object_model():
+    """The foreign-object model for prepare() / _TRTModel: its downloaded
+    ONNX (checksum checked again) and how the engine takes the images."""
+    path = os.path.join(_FOREIGN_OBJECT_DIR, "foreign_object.onnx")
+    if not os.path.exists(path):
+        raise ModelNotPreparedError("The foreign-object model is not on this unit: run dorna_vision.ai.fetch() "
+                                    "once (the upgrade does) — missing %s" % path)
+    with open(path, "rb") as f:
+        onnx_bytes = f.read()
+    if hashlib.sha256(onnx_bytes).hexdigest() != _FOREIGN_OBJECT["sha256"]:
+        raise ValueError("%s: not the pinned foreign-object model (checksum) — run dorna_vision.ai.fetch()" % path)
+    return {"onnx": onnx_bytes, "meta": {"type": "foreign_object", "precision": "fp16",
+                                         "input": _FOREIGN_OBJECT["input"], "profile": _FOREIGN_OBJECT["profile"]}}
+
+
+class FOREIGN_OBJECT(object):
+    """
+    The unit's foreign-object model on TensorRT: what is in an image that a
+    reference image of the same place does not have.
+
+    Call:
+        fo = FOREIGN_OBJECT()
+        fo.reference(img)                  # the place as it should be
+        fo(current, conf=0.3) -> list[{"conf", "center", "corners", "cells"}]
+
+    The reference and ``current`` are uint8 BGR images of the same size (the
+    camera frame or a part of it). Both are halved - the scale the model
+    learned - and padded to a multiple of 8 (the reference once, when set);
+    each 8 x 8 cell of that gets a "how different" value, 0..1. Cells over
+    ``conf`` are joined into regions (touching cells, at least 2); each
+    region is one entry: its box's 4 corners and centre in the input's
+    pixels, ``conf`` its strongest cell, ``cells`` how many cells it has.
+    """
+
+    MIN_SIDE = 64          # the engine's smallest input side (half size)
+
+    def __init__(self, **kwargs):
+        self.model = _TRTModel(_foreign_object_model())
+        self._reference = None          # (input shape, the halved, padded reference)
+
+    def __del__(self):
+        model = getattr(self, "model", None)
+        if model is not None:
+            model.close()
+            self.model = None
+
+    def reference(self, img):
+        """Set the image the next calls compare with."""
+        self._reference = (img.shape, self._half(img))
+
+    def _half(self, img):
+        h, w = img.shape[:2]
+        half = cv2.resize(img, (max(w // 2, 1), max(h // 2, 1)), interpolation=cv2.INTER_AREA)
+        hh, ww = half.shape[:2]
+        H, W = max(-(-hh // 8) * 8, self.MIN_SIDE), max(-(-ww // 8) * 8, self.MIN_SIDE)
+        return cv2.copyMakeBorder(half, 0, H - hh, 0, W - ww, cv2.BORDER_REPLICATE)
+
+    def __call__(self, current, conf=0.3, **kwargs):
+        if self._reference is None:
+            raise ValueError("no reference image - set one with reference(img)")
+        if self._reference[0] != current.shape:
+            raise ValueError("reference %s and current %s are not the same size" % (self._reference[0], current.shape))
+        diff = self.model(np.stack([self._reference[1], self._half(current)]))["diff"][0]
+        hot = diff > conf
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(hot.astype(np.uint8), np.ones((3, 3), np.uint8)),
+                                                            connectivity=8)
+        H, W = current.shape[:2]
+        found = []
+        for q in range(1, n):
+            own = (lab == q) & hot
+            if own.sum() < 2:
+                continue
+            x, y, w, h = (int(v) * 16 for v in stats[q][:4])             # cells -> input pixels (8 px at half size)
+            x1, y1 = min(x + w, W), min(y + h, H)
+            found.append({"conf": float(diff[own].max()), "center": [(x + x1) / 2, (y + y1) / 2],
+                          "corners": [[x, y], [x1, y], [x1, y1], [x, y1]], "cells": int(own.sum())})
+        return found
+
+
 def fetch():
     """
-    The unit's built-in models, ready: PP-OCRv6 and the classifier
-    backbones downloaded (pinned, checksum verified) into the cache and
-    their engines prepared — once per unit, minutes; after that, nothing.
-    Returns {model: prepare()'s result}.
+    The unit's built-in models, ready: PP-OCRv6, the classifier backbones
+    and the foreign-object model downloaded (pinned, checksum verified) into
+    the cache and their engines prepared — once per unit, minutes; after
+    that, nothing. Returns {model: prepare()'s result}.
     """
     prepared = {}
     for part, (repo, revision, sha256) in _OCR_MODELS.items():
@@ -892,6 +987,8 @@ def fetch():
     for name, spec in _BACKBONES.items():
         _download(spec["url"], os.path.join(_BACKBONE_DIR, name + ".onnx"), spec["sha256"])
         prepared[name] = prepare(_backbone_model(name))
+    _download(_FOREIGN_OBJECT["url"], os.path.join(_FOREIGN_OBJECT_DIR, "foreign_object.onnx"), _FOREIGN_OBJECT["sha256"])
+    prepared["foreign_object"] = prepare(_foreign_object_model())
     return prepared
 
 

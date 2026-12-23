@@ -11,6 +11,7 @@ from dorna_vision.limit import *
 from dorna_vision.sort import *
 from dorna2 import pose as dorna_pose
 
+import json
 import time
 import cv2 as cv
 import os
@@ -183,6 +184,8 @@ class Detection(object):
             self.init_ocr()
         if "cmd" in self.detection and self.detection["cmd"] == "vlm":
             self.init_vlm()
+        if "cmd" in self.detection and self.detection["cmd"] == "foreign_object":
+            self.init_foreign_object()
 
 
     def set_camera_mount(self, camera_mount):
@@ -236,6 +239,13 @@ class Detection(object):
 
     def init_ocr(self):
         self.ocr = OCR()
+
+    def init_foreign_object(self):
+        # the unit's built-in model; the reference frame (at the model's
+        # scale) is set by a run with reference=True and kept until the next
+        self.foreign_object = FOREIGN_OBJECT()
+        self._fo_reference = None
+        self._fo_reference_roi = None     # the ROI the model's reference was set through
 
     # ── VLM (docs/vision-guide.md §9) ────────────────────────────────
     # ``detection = {"cmd": "vlm", model: {name, backend, thinking}, output,
@@ -725,7 +735,7 @@ class Detection(object):
                     "feed '%s' is empty (None). Available feeds this frame: %s. "
                     "Pick a feed whose channel was enabled at connect()."
                     % (self.feed, available or "none"))
-            _img = feed_img.copy()
+            _img = feed_img
 
             # ori
             if self.rot != 0:
@@ -759,12 +769,22 @@ class Detection(object):
 
             # intensity
             # intensity() and ROI() never write to their image (each returns a new one, or —
-            # intensity at its defaults — the same): _img is already this run's own copy.
+            # intensity at its defaults — the same): _img may still be the camera's frame (canvas() below).
             img_intensity = intensity(_img, **self.intensity)
 
             # color
             img_adjust = color_mask(img_intensity, **self.color)
             height, width = img_adjust.shape[0:2]
+
+            # The picture is drawn on (boxes, markers). While it is still the camera's frame (rot,
+            # intensity and color at their defaults hand their input on) it is copied before the first
+            # draw, never otherwise: the frame stays as captured (use_last, color_img), and a run that
+            # draws nothing copies nothing. Nothing writes to the run's images after the run.
+            def canvas():
+                nonlocal img_adjust
+                if np.may_share_memory(img_adjust, feed_img):
+                    img_adjust = img_adjust.copy()
+                return img_adjust
 
             # roi
             roi_kwargs = dict(self.roi)
@@ -880,7 +900,7 @@ class Detection(object):
                         } for r in result]
                         
                         # draw
-                        draw_aruco(img_adjust, np.array([r[2][0] for r in result]),
+                        draw_aruco(canvas(), np.array([r[2][0] for r in result]),
                                     np.array([[r["corners"] for r in _retval]], dtype=np.float32), 
                                     [r[2][2] for r in result], [r[2][3] for r in result], 
                                     camera_data["K"], camera_data["D"],
@@ -909,7 +929,7 @@ class Detection(object):
 
                             # draw
                             if self.display and "label" in self.display and self.display["label"] >= 0:
-                                draw_charuco(img_adjust, result[2], result[3], self.detection["sqr_x"]*self.detection["sqr_length"], camera_data["K"], camera_data["D"], result[0], result[1])
+                                draw_charuco(canvas(), result[2], result[3], self.detection["sqr_x"]*self.detection["sqr_length"], camera_data["K"], camera_data["D"], result[0], result[1])
                             # xyz_target_2_cam
                             for r in retval:
                                 T_target_to_cam = dorna_pose.xyzabc_to_T(np.array(r["tvec"]+ r["rvec"]))
@@ -1027,6 +1047,30 @@ class Detection(object):
                                "center": [width / 2, height / 2], "corners": [[0, 0], [width, 0], [width, height], [0, height]],
                                "tvec": res["tvec"], "rvec": res["rvec"], "gates": res["gates"], "fit": res["fit"],
                                "rivals": res["rivals"], "seconds": res["seconds"]}] if res["result"] == "PASS" else []
+                elif self.detection["cmd"] == "foreign_object":
+                    # What the frame has that the reference frame does not. The reference is the whole adjusted
+                    # frame of a run with reference=True (nothing is found on that run); each check puts THIS run's
+                    # ROI on both, so both are masked alike - the area to watch, and what to leave out, is the
+                    # ROI the caller gives. "conf" (detection settings) is the alarm level; each box's conf is
+                    # its strongest cell (FOREIGN_OBJECT). The reference goes through the ROI once per
+                    # (reference, ROI), not every run.
+                    if kwargs.get("reference"):
+                        self._fo_reference = img_adjust.copy()
+                        self._fo_reference_roi = None
+                        retval = []
+                    else:
+                        if self._fo_reference is None or self._fo_reference.shape != img_adjust.shape:
+                            raise ValueError("foreign_object: no reference frame of this size - run it once with "
+                                             "reference=True on the bench as it should be")
+                        key = json.dumps(roi_kwargs, sort_keys=True, default=lambda v: v.tolist())
+                        if self._fo_reference_roi != key:
+                            self.foreign_object.reference(ROI(self._fo_reference, **roi_kwargs).img)
+                            self._fo_reference_roi = key
+                        result = self.foreign_object(img_roi, **self.detection)
+                        retval = [{"timestamp": camera_data["timestamp"], "cls": "foreign_object", "conf": r["conf"],
+                                   "center": _roi.pxl_to_orig(r["center"]),
+                                   "corners": [_roi.pxl_to_orig(x) for x in r["corners"]], "cells": r["cells"]}
+                                  for r in result]
             # add id
             for i in range(len(retval)):
                 retval[i]["id"] = i
@@ -1072,9 +1116,9 @@ class Detection(object):
                 # draw bb
                 if "cmd" in self.detection and self.detection["cmd"] not in ["aruco", "charuco", "cam_fit"] and "label" in self.display and self.display["label"]>=0:
                     color_label = self._color_for(r.get("cls"))
-                    draw_corners(img_adjust, r["cls"], r["conf"], r.get("polygon") or r["corners"], color=color_label, label=self.display["label"])
+                    draw_corners(canvas(), r["cls"], r["conf"], r.get("polygon") or r["corners"], color=color_label, label=self.display["label"])
                     if "keypoints" in r:
-                        draw_keypoints(img_adjust, r["keypoints"], self.kp.skeleton_names(r["cls"]),
+                        draw_keypoints(canvas(), r["keypoints"], self.kp.skeleton_names(r["cls"]),
                                        [self.kp.keypoint_color(r["cls"], k["cls"]) for k in r["keypoints"]])
 
                 # assign xyz if the data comes from camera
@@ -1121,8 +1165,8 @@ class Detection(object):
             # retval — build a single dict and assign atomically so nothing
             # can observe `self.retval["camera_data"]` as None mid-update.
             cd_out = dict(camera_data) if isinstance(camera_data, dict) else {}
-            cd_out["img"] = img_adjust.copy()
-            cd_out["img_roi"] = img_roi.copy()
+            cd_out["img"] = img_adjust
+            cd_out["img_roi"] = img_roi
             self.retval["camera_data"] = cd_out
             self.retval["frame_mat_inv"] = self.frame_mat_inv.copy()
 

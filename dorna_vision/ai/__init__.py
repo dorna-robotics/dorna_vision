@@ -3,7 +3,7 @@ ML inference for the dorna_vision pipeline, on two engines — one code
 base for the Pi and the Jetson:
 
     openvino   the Pi's CPU      ai/ov.py    OD, ROD, KP (top-down), CLS, ANOM, OCR
-    tensorrt   the Jetson's GPU  ai/trt.py   OD, SEG, KP, CLS, OCR
+    tensorrt   the Jetson's GPU  ai/trt.py   OD, SEG, KP, CLS, OCR, FOREIGN_OBJECT
 
 A model file says which engine runs it — an OpenVINO model carries its
 IR ('xml' / 'bin'), a TensorRT one its ONNX graph ('onnx') or, a
@@ -21,8 +21,9 @@ is given, one object) or find its objects itself.
     prepare(path)   once per new model on a unit: TensorRT builds its
                     engine for this GPU (minutes); OpenVINO has nothing
                     to prepare (it compiles as a model loads)
-    fetch()         once per unit: the TensorRT built-in models — OCR and the
-                    classifier backbones — downloaded and prepared;
+    fetch()         once per unit: the TensorRT built-in models — OCR, the
+                    classifier backbones and the foreign-object model —
+                    downloaded and prepared;
                     OpenVINO's ship with the package
 """
 
@@ -102,6 +103,14 @@ def OCR(**kwargs):
     return _engine(unit_engine()).OCR(**kwargs)
 
 
+def FOREIGN_OBJECT(**kwargs):
+    """The unit's built-in foreign-object model (TensorRT only, for now)."""
+    engine = unit_engine()
+    if engine != "tensorrt":
+        raise ValueError("foreign_object runs on %s only; this unit runs %s." % (_NAMES["tensorrt"], _NAMES[engine]))
+    return _engine(engine).FOREIGN_OBJECT(**kwargs)
+
+
 def prepare(path):
     """
     Make a model ready to load on this unit — once per new .pkl. Returns
@@ -124,4 +133,4 @@ def fetch():
 
 
 __all__ = ["MODEL_TYPES", "ML_CMDS", "ModelNotPreparedError", "model_engine", "model_info", "unit_engine",
-           "OD", "SEG", "ROD", "KP", "CLS", "ANOM", "OCR", "prepare", "fetch"]
+           "OD", "SEG", "ROD", "KP", "CLS", "ANOM", "OCR", "FOREIGN_OBJECT", "prepare", "fetch"]

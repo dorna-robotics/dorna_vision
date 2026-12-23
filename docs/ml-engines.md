@@ -62,11 +62,12 @@ engine, `trt.py` the TensorRT engine, `common.py` what both share.
     refused at once (`ModelNotPreparedError`) with what to run.
   - OpenVINO: nothing to build (it compiles as a model loads); prepare
     returns `{"built": false}`.
-- **OCR and the classifier backbone are built in**, the unit's engine's:
-  on OpenVINO the OCR models ship in the package (`dorna_vision/model/ocr`);
-  on TensorRT `dorna_vision.ai.fetch()` downloads PP-OCRv6 and DINOv3
-  ViT-S/16 (pinned + sha256) and builds their engines — once per unit, the upgrade
-  runs it.
+- **OCR, the classifier backbone and the foreign-object model are built in**,
+  the unit's engine's: on OpenVINO the OCR models ship in the package
+  (`dorna_vision/model/ocr`); on TensorRT `dorna_vision.ai.fetch()` downloads
+  PP-OCRv6, DINOv3 ViT-S/16 and the foreign-object model (release
+  `foreign_object-v1`; pinned + sha256) and builds their engines — once per
+  unit, the upgrade runs it. The foreign-object model is TensorRT only.
 - **One inference context per thread** on both engines (OpenVINO infer
   requests, TensorRT execution contexts), so the server's worker threads
   infer concurrently on one model.

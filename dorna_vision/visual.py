@@ -88,94 +88,97 @@ class poly_select(object):
 
 class ROI(object):
 
-    """docstring for Crop"""
-    def __init__(self, img, corners=[], inv=False, crop=False, offset=0, color=(128, 128, 128)):
+    """The part of an image a detection looks at: the image inside the area,
+    ``color`` outside it, cropped to the area's bounding box with ``crop``."""
+    def __init__(self, img, corners=[], inv=False, crop=False, offset=0, color=(128, 128, 128), exclude=[]):
         """
         Parameters
         ----------
         img : numpy array
             Original image
-        corners : list of points
-            Region of interest
+        corners : polygon, or list of polygons
+            The area: one polygon [[x, y], ...], or several
+            [[[x, y], ...], ...] (their union). A polygon of 1 point is that
+            pixel, of 2 points the rectangle they span. [] = the whole image.
+        exclude : polygon, or list of polygons
+            Cut out of the area (same forms as corners), e.g. what moves in
+            front of it. [] = nothing cut out.
         inv : bool
-            Invert the mask
+            Invert the final mask (keep what is outside the area)
         crop : bool
-            Crop the image to the region of interest
-        margin : int
-            positive, goes around. negative, goes inside 
+            Crop to the bounding box of `corners` (the whole image when
+            corners is [])
+        offset : int
+            px each `corners` polygon grows (+) or shrinks (-) around its
+            centroid; `exclude` is used as given
+        color : tuple
+            The fill outside the area
 
         Attributes
         ----------
         img : numpy array
-            Cropped image
-        corners : list of points
-            Region of interest
-        masked_img : numpy array
-            Masked image
-        x : int
-            x-coordinate of the top-left corner of the bounding box
-        y : int
-            y-coordinate of the top-left corner of the bounding box
-        w : int
-            Width of the bounding box
-        h : int
-            Height of the bounding box
+            The masked (and cropped) image
+        polygons, exclude : lists of (N, 2) int32 arrays
+            The area's polygons and the cut-outs, in original pixels
+        x, y, w, h : int
+            The box `img` was taken from, in original pixels
         """
-        
-        super(ROI, self).__init__()        
-        
-        # initialize
-        self.roi = np.array(corners, dtype=np.int32)
+        super(ROI, self).__init__()
         self.x = 0
         self.y = 0
         self.h, self.w = img.shape[0:2]
-        #ratio = self.w / self.h
 
+        def bound(p):
+            return np.clip(p, 0, [self.w - 1, self.h - 1]).astype(np.int32)
+        self.polygons = [bound(self.offset_polygon(p, offset) if offset else p) for p in self._polygons(corners)]
+        self.exclude = [bound(p) for p in self._polygons(exclude)]
 
-        # adjust roi
-        if len(self.roi) == 0:
+        if not self.polygons and not self.exclude:
             self.img = img.copy()
-        elif len(self.roi) == 1:
-            x, y = self.roi[0]
-            self.roi = np.array([[x,y], [x+1, y], [x+1, y+1], [x, y+1]], dtype=np.int32)
-        elif len(self.roi) == 2:
-            x1, y1 = self.roi[0]
-            x2, y2 = self.roi[1]
-            self.roi = np.array([[x1,y1], [x2,y1], [x2,y2], [x1,y2]], dtype=np.int32)
+            return
 
-        if len(self.roi) > 0:         
-            # adjust the polygon based on the offset
-            if offset:
-                self.roi = self.offset_polygon(list(self.roi), offset)
-            
-            # bound the roi
-            self.roi = np.array([[min(self.w-1, max(0, v[0])), min(self.h-1, max(0, v[1]))] for v in self.roi], dtype=np.int32)
+        if crop and self.polygons:
+            self.x, self.y, self.w, self.h = cv.boundingRect(np.vstack(self.polygons))
 
-            if crop:
-                # contour
-                self.cnt = np.array(self.roi, dtype=np.int32).reshape((-1, 1, 2))
+        # The image inside the area, color outside — made only within
+        # (x, y, w, h): the bounding box when cropping, the whole image when
+        # not. Each polygon filled on its own, so overlaps stay filled.
+        x, y, w, h = self.x, self.y, self.w, self.h
+        shift = np.array([x, y], dtype=np.int32)
+        mask = np.zeros((h, w), dtype=np.uint8) if self.polygons else np.ones((h, w), dtype=np.uint8)
+        for p in self.polygons:
+            cv.fillPoly(mask, [p - shift], 1)
+        for p in self.exclude:
+            cv.fillPoly(mask, [p - shift], 0)
 
-                # Find the bounding box
-                self.x, self.y, self.w, self.h = cv.boundingRect(self.cnt)
+        if inv:
+            mask = 1 - mask
 
-            # The image inside the polygon, gray outside — made only within
-            # (x, y, w, h): the bounding box when cropping, the whole image
-            # when not. The polygon's mask filled there (its corners shifted to
-            # the box: the same pixels), the image copied in through it.
-            x, y, w, h = self.x, self.y, self.w, self.h
-            mask = np.zeros((h, w), dtype=np.uint8)
-            cv.fillPoly(mask, [(self.roi - [x, y]).astype(np.int32)], 1)
+        # the fill drawn, not np.full(shape, color): a tuple fill is ~15x slower
+        out = np.empty((h, w) + img.shape[2:], dtype=img.dtype)
+        cv.rectangle(out, (0, 0), (w - 1, h - 1), color, cv.FILLED)
+        self.img = cv.copyTo(img[y:y+h, x:x+w], mask, out)
 
-            if inv:
-                # Invert the mask
-                mask = 1 - mask
-
-            self.img = cv.copyTo(img[y:y+h, x:x+w], mask, np.full((h, w) + img.shape[2:], color, dtype=img.dtype))
-
-            """
-            if crop:
-                self.img = self.adjust_aspect_ratio(self.img, ratio)
-            """
+    @staticmethod
+    def _polygons(corners):
+        """corners as a list of (N, 2) int32 polygons: one polygon or a list
+        of them; 1 point = that pixel, 2 points = the rectangle they span."""
+        if corners is None or len(corners) == 0:
+            return []
+        if np.ndim(corners[0][0]) == 0:     # [[x, y], ...]: one polygon
+            corners = [corners]
+        polygons = []
+        for p in corners:
+            p = np.array(p, dtype=np.int32).reshape(-1, 2)
+            if len(p) == 1:
+                (x, y), = p
+                p = np.array([[x, y], [x+1, y], [x+1, y+1], [x, y+1]], dtype=np.int32)
+            elif len(p) == 2:
+                (x1, y1), (x2, y2) = p
+                p = np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.int32)
+            if len(p):
+                polygons.append(p)
+        return polygons
 
     def offset_polygon(self, polygon, offset_px):
         """
