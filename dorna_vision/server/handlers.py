@@ -136,20 +136,13 @@ def camera_info(session, args):
         "mode": getattr(cam, "mode", None),
     }
     try:
-        # Report what is IN EFFECT: the authored override (already
-        # scaled to the running resolution) when one was passed at
-        # connect, else the factory (D405) / nominal (uEye) intrinsics.
-        intr = getattr(cam, "intr", None)
-        if intr is not None:
-            out["K"] = [[float(intr.fx), 0.0, float(intr.ppx)],
-                        [0.0, float(intr.fy), float(intr.ppy)],
-                        [0.0, 0.0, 1.0]]
-            out["D"] = [float(v) for v in intr.coeffs]
-            out["source"] = "override"
-        else:
-            out["K"] = cam.get_K()
-            out["D"] = cam.get_D()
-            out["source"] = getattr(cam, "intr_source", "factory")
+        # What is IN EFFECT: every driver's get_K / get_D return the
+        # authored override (scaled to the running resolution) when one was
+        # passed at connect, else its own (factory / nominal) values, and
+        # intr_source says which.
+        out["K"] = cam.get_K()
+        out["D"] = cam.get_D()
+        out["source"] = cam.intr_source
     except Exception as ex:
         out["K"], out["D"], out["intr_error"] = None, None, str(ex)
     # Focus / exposure / gain / WB — each reported by the camera that has
