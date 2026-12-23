@@ -836,8 +836,9 @@ class VisionClient(object):
     def camera_fit(self, serial_number, request, photo=None, K=None, D=None, limits=None, timeout=120):
         """Fit a fixed camera's pose over the bench and prove it: ``(result,
         check picture JPEG bytes)``. ``result["result"]`` is "PASS" (with
-        ``p``, the pose as OpenCV rvec + tvec, world mm -> camera, and
-        ``camera_mm``) or "FAIL"; ``result["gates"]`` lists every check.
+        ``tvec`` / ``rvec``, the camera in world: mm / rotation vector in
+        degrees, as a detection reports a pose) or "FAIL";
+        ``result["gates"]`` lists every check.
 
         ``request``: what the scene should look like — holes, plates,
         lens_T (see dorna_vision.camera_fit). ``photo``: a stored photo

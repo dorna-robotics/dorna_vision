@@ -22,8 +22,8 @@ the start and the bound - the fit stays within 50 mm / 5 deg of it, so no other 
      the other half agrees), scene (within 50 mm / 5 deg of the scene's lens pose), edges (plate edges on a photo
      edge well above chance), neighbours (beats each one-hole slide by >= 20 %).
 
-:func:`fit` returns (result, picture): result["result"] is "PASS" or "FAIL"; on PASS result["p"] is the camera
-pose (OpenCV rvec + tvec, world mm -> camera) and result["camera_mm"] the lens position.
+:func:`fit` returns (result, picture): result["result"] is "PASS" or "FAIL"; on PASS result["tvec"] / result["rvec"]
+are the camera (the lens frame) in world - mm / rotation vector in degrees, as a detection reports a pose.
 """
 import time
 
@@ -31,6 +31,7 @@ import cv2
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
+from dorna2 import pose as dorna_pose
 
 LIMITS = dict(min_holes=150, spread=0.5, median_px=1.0, p95_px=2.5, holdout_px=1.5, scene_mm=50.0, scene_deg=5.0,
               edge_x_chance=2.0, margin=0.20)
@@ -237,7 +238,9 @@ def fit(img, K, D, request, limits=None):
     uv = proj(p); mh = front(p) & inside(uv); dd, _ = tree.query(uv)
     for (x, y), e in zip(uv[mh] * S, dd[mh]):
         cv2.circle(vis, (int(x), int(y)), 5, (255, 255, 0) if e < HOLE_TOL else (255, 0, 255), 2)
-    extra = {"p": [float(v) for v in p], "camera_mm": [round(float(x), 2) for x in C], "cell": [bi, bj],
+    T = np.eye(4); T[:3, :3] = R.T; T[:3, 3] = C                          # camera -> world
+    xyzabc = dorna_pose.T_to_xyzabc(T)
+    extra = {"tvec": [float(v) for v in xyzabc[:3]], "rvec": [float(v) for v in xyzabc[3:]], "cell": [bi, bj],
              "chance": round(CHANCE, 3), "size": [W, H], "fit": {"holes": len(hi), "plates": fc["plates"]},
              "rivals": riv, "limits": LIM}
     return _result(gates, laps, t_start, extra), _picture(vis, gates, drawn=True)
@@ -249,7 +252,7 @@ def _result(gates, laps, t_start, extra):
     r = {"result": "PASS" if ok else "FAIL", "gates": gates, "seconds": round(time.time() - t_start, 2), "timing": t}
     r.update(extra or {})
     if not ok:
-        r.pop("p", None)                                   # a failed fit hands out no pose
+        r.pop("tvec", None); r.pop("rvec", None)           # a failed fit hands out no pose
     return r
 
 
