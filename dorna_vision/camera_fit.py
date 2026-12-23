@@ -1,8 +1,9 @@
 """
 Camera fit: where a fixed camera sits over the bench, found from the photo and proved. No AI.
 
-The caller (the workspace's camera component) says what the scene should look like; this module only does
-geometry. It never knows what a rack, an item or a project is.
+Runs as the detection cmd "cam_fit" (detect.py): the detection's settings carry the scene's holes, plates and
+optional gate limits, the run's camera_in_world is lens_T. This module only does geometry - it never knows what a
+rack, an item or a project is.
 
   request = {
     "holes":  [[x, y, z], ...]        fixture-plate holes, world mm

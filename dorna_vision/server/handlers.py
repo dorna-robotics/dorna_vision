@@ -368,53 +368,6 @@ def camera_get_img(session, args):
     return (meta, buf.tobytes())
 
 
-# -------------------- camera fit --------------------
-
-def camera_fit(session, args, data=None):
-    """Fit a fixed camera's pose over the bench from one photo and prove it
-    (dorna_vision.camera_fit): PASS with the pose, or FAIL naming the gate.
-
-    args: ``serial_number`` — a pooled camera: a fresh frame and the
-    camera's own intrinsics of exactly that frame; ``request`` — what the
-    scene should look like (holes, plates, lens_T; see camera_fit);
-    ``limits`` — optional gate overrides.
-    An optional binary frame is a stored photo (JPEG) to fit instead of a
-    fresh frame — then ``K`` / ``D`` come in args, or from the pooled camera.
-    Returns (result, the check picture as JPEG)."""
-    import numpy as np
-    from dorna_vision import camera_fit as cf
-
-    sn = args.get("serial_number")
-    req = args.get("request")
-    if not sn or not isinstance(req, dict):
-        raise ValueError("camera_fit needs serial_number and request")
-    cam = session.camera_pool.get(sn)
-    if data:
-        img = cv.imdecode(np.frombuffer(bytes(data), np.uint8), cv.IMREAD_COLOR)
-        if img is None:
-            raise ValueError("the photo does not decode")
-        if args.get("K") is not None and args.get("D") is not None:
-            K, D, source = args["K"], args["D"], "args"
-        elif cam is not None:
-            K, D, source = cam.get_K(), cam.get_D(), getattr(cam, "intr_source", "camera")
-        else:
-            raise ValueError("a stored photo needs K and D in args, or camera %s in the pool" % sn)
-    else:
-        if cam is None:
-            raise ValueError("camera not found: %s" % sn)
-        img = cam.get_all()[5]
-        if img is None:
-            raise ValueError("no color frame from camera %s" % sn)
-        K, D, source = cam.get_K(), cam.get_D(), getattr(cam, "intr_source", "camera")
-    result, picture = cf.fit(img, K, D, req, limits=args.get("limits"))
-    result["serial_number"] = sn
-    result["intrinsics"] = source
-    ok, buf = cv.imencode(".jpg", picture, [int(cv.IMWRITE_JPEG_QUALITY), 85])
-    if not ok:
-        raise RuntimeError("jpeg encode failed")
-    return (result, buf.tobytes())
-
-
 # -------------------- robot --------------------
 
 def robot_add(session, args):
@@ -858,7 +811,6 @@ HANDLERS = {
     "camera_gain": camera_gain,
     "camera_wb": camera_wb,
     "camera_get_img": camera_get_img,
-    "camera_fit": camera_fit,
     "robot_add": robot_add,
     "robot_remove": robot_remove,
     "model_prepare": model_prepare,
@@ -883,7 +835,6 @@ HANDLERS = {
 BINARY_INBOUND = {
     "model_prepare",   # binary = ML model bytes (made ready on this unit, the bytes discarded)
     "detection_add",   # binary = ML model bytes (loaded into Detection then discarded)
-    "camera_fit",      # binary (optional) = a stored photo (JPEG) to fit instead of a fresh frame
     "call",            # binary = the 'data' kwarg for whatever method is being called (e.g. detection.run)
 }
 
@@ -900,7 +851,6 @@ CAMERA_BOUND = {
     "detection_box_corners",
     "detection_grasp",
     "camera_get_img",
-    "camera_fit",
     "camera_recover",
     "camera_focus",
     "camera_exposure",

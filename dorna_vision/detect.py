@@ -1011,6 +1011,22 @@ class Detection(object):
                     view = {"img": img_roi.copy(), "offset": (_roi.x, _roi.y)}
                     retval = self._vlm_answer([view], kwargs.get("references"),
                                               kwargs.get("prompt"), camera_data["timestamp"])
+                elif self.detection["cmd"] == "cam_fit" and camera_data["K"] is not None:
+                    # the camera itself in world, found from the fixture plates' holes and edges and proved
+                    # (camera_fit): the whole frame as the camera gave it (no intensity / colour / ROI - the
+                    # holes are read as they are). camera_in_world (the scene's lens pose) is the start and
+                    # the bound, so the result is already in world - never frame-applied. A FAIL finds
+                    # nothing (like any detection); the drawn image shows every gate.
+                    from dorna_vision import camera_fit
+                    res, pic = camera_fit.fit(_img, camera_data["K"], camera_data["D"],
+                                              {"holes": self.detection["holes"], "plates": self.detection["plates"],
+                                               "lens_T": self.frame_mat_inv.tolist()},
+                                              limits=self.detection.get("limits"))
+                    img_adjust = cv.resize(pic, (width, height), interpolation=cv.INTER_LINEAR)
+                    retval = [{"timestamp": camera_data["timestamp"], "cls": "cam_fit", "conf": 1,
+                               "center": [width / 2, height / 2], "corners": [[0, 0], [width, 0], [width, height], [0, height]],
+                               "tvec": res["tvec"], "rvec": res["rvec"], "gates": res["gates"], "fit": res["fit"],
+                               "rivals": res["rivals"], "seconds": res["seconds"]}] if res["result"] == "PASS" else []
             # add id
             for i in range(len(retval)):
                 retval[i]["id"] = i
@@ -1054,7 +1070,7 @@ class Detection(object):
                         continue
 
                 # draw bb
-                if "cmd" in self.detection and self.detection["cmd"] not in ["aruco", "charuco"] and "label" in self.display and self.display["label"]>=0:
+                if "cmd" in self.detection and self.detection["cmd"] not in ["aruco", "charuco", "cam_fit"] and "label" in self.display and self.display["label"]>=0:
                     color_label = self._color_for(r.get("cls"))
                     draw_corners(img_adjust, r["cls"], r["conf"], r.get("polygon") or r["corners"], color=color_label, label=self.display["label"])
                     if "keypoints" in r:
