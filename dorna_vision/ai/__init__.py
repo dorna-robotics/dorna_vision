@@ -21,9 +21,9 @@ is given, one object) or find its objects itself.
     prepare(path)   once per new model on a unit: TensorRT builds its
                     engine for this GPU (minutes); OpenVINO has nothing
                     to prepare (it compiles as a model loads)
-    fetch()         once per unit: the TensorRT built-in models — OCR, the
-                    classifier backbones and the foreign-object model —
-                    downloaded and prepared;
+    fetch()         once per unit: the TensorRT built-in models — OCR and the
+                    classifier backbones downloaded, the foreign-object model
+                    from the package — and their engines prepared;
                     OpenVINO's ship with the package
 """
 

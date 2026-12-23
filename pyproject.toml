@@ -58,6 +58,7 @@ include = ["dorna_vision*"]
 [tool.setuptools.package-data]
 dorna_vision = [
     "model/ocr/*",
+    "model/foreign_object.onnx",
     "server/web/index.html",
     "server/web/static/*",
     "server/web/static/**/*",

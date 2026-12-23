@@ -879,30 +879,23 @@ def _download(url, path, sha256=None):
     os.replace(path + ".tmp", path)
 
 
-_FOREIGN_OBJECT_DIR = os.path.join(os.path.expanduser("~"), ".cache", "dorna_vision", "foreign_object")
 _FOREIGN_OBJECT = {
     # One graph: input (2, 3, H, W) = [reference, current], each the camera frame at half size (the scale it was
     # trained at), H and W multiples of 8; output "diff" (1, H/8, W/8): how different each cell is, 0..1.
     # Trained without hand labels: a small network taught by DINOv3's patch differences on a recording of a
-    # person moving things on a bench, plus pasted cut-outs (scene-check-guide section 4.2).
-    "url": "https://github.com/dorna-robotics/dorna_vision/releases/download/foreign_object-v1/foreign_object.onnx",
-    "sha256": "2d9e96d9093b98c39b984c62eb05d0b275256c878ad267783686575196eaa0a4",
+    # person moving things on a bench, plus pasted cut-outs (scene-check-guide section 4.2). The ONNX ships in
+    # the package (dorna_vision/model/foreign_object.onnx): a new model is a new commit.
+    "path": os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model", "foreign_object.onnx"),
     "input": {"format": "uint8-bgr", "channels": "bgr", "mean": [0.5, 0.5, 0.5], "std": [1.0, 1.0, 1.0]},
     "profile": {"min": [2, 3, 64, 64], "opt": [2, 3, 1520, 2024], "max": [2, 3, 2048, 2752]},
 }
 
 
 def _foreign_object_model():
-    """The foreign-object model for prepare() / _TRTModel: its downloaded
-    ONNX (checksum checked again) and how the engine takes the images."""
-    path = os.path.join(_FOREIGN_OBJECT_DIR, "foreign_object.onnx")
-    if not os.path.exists(path):
-        raise ModelNotPreparedError("The foreign-object model is not on this unit: run dorna_vision.ai.fetch() "
-                                    "once (the upgrade does) — missing %s" % path)
-    with open(path, "rb") as f:
+    """The foreign-object model for prepare() / _TRTModel: the package's
+    ONNX and how the engine takes the images."""
+    with open(_FOREIGN_OBJECT["path"], "rb") as f:
         onnx_bytes = f.read()
-    if hashlib.sha256(onnx_bytes).hexdigest() != _FOREIGN_OBJECT["sha256"]:
-        raise ValueError("%s: not the pinned foreign-object model (checksum) — run dorna_vision.ai.fetch()" % path)
     return {"onnx": onnx_bytes, "meta": {"type": "foreign_object", "precision": "fp16",
                                          "input": _FOREIGN_OBJECT["input"], "profile": _FOREIGN_OBJECT["profile"]}}
 
@@ -973,10 +966,11 @@ class FOREIGN_OBJECT(object):
 
 def fetch():
     """
-    The unit's built-in models, ready: PP-OCRv6, the classifier backbones
-    and the foreign-object model downloaded (pinned, checksum verified) into
-    the cache and their engines prepared — once per unit, minutes; after
-    that, nothing. Returns {model: prepare()'s result}.
+    The unit's built-in models, ready: PP-OCRv6 and the classifier backbones
+    downloaded (pinned, checksum verified) into the cache, the foreign-object
+    model from the package, and their engines prepared — once per unit (and
+    per new model), minutes; after that, nothing. Returns {model: prepare()'s
+    result}.
     """
     prepared = {}
     for part, (repo, revision, sha256) in _OCR_MODELS.items():
@@ -987,7 +981,6 @@ def fetch():
     for name, spec in _BACKBONES.items():
         _download(spec["url"], os.path.join(_BACKBONE_DIR, name + ".onnx"), spec["sha256"])
         prepared[name] = prepare(_backbone_model(name))
-    _download(_FOREIGN_OBJECT["url"], os.path.join(_FOREIGN_OBJECT_DIR, "foreign_object.onnx"), _FOREIGN_OBJECT["sha256"])
     prepared["foreign_object"] = prepare(_foreign_object_model())
     return prepared
 
