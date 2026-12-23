@@ -557,6 +557,8 @@ class VisionClient(object):
         err = reply.get("error")
         if err:
             raise VisionServerError(err.get("code", "INTERNAL"), err.get("msg", ""))
+        if pending.needs_binary:            # a reply that carries a binary too (camera_fit's picture)
+            return reply, pending.binary
         return reply
 
     def camera_list(self, timeout=None):
@@ -830,6 +832,32 @@ class VisionClient(object):
             timeout=timeout,
         )
         return binary, {k: v for k, v in reply.items() if k not in ("id", "stat", "binary_follows")}
+
+    def camera_fit(self, serial_number, request, photo=None, K=None, D=None, limits=None, timeout=120):
+        """Fit a fixed camera's pose over the bench and prove it: ``(result,
+        check picture JPEG bytes)``. ``result["result"]`` is "PASS" (with
+        ``p``, the pose as OpenCV rvec + tvec, world mm -> camera, and
+        ``camera_mm``) or "FAIL"; ``result["gates"]`` lists every check.
+
+        ``request``: what the scene should look like — holes, plates,
+        lens_T (see dorna_vision.camera_fit). ``photo``: a stored photo
+        (path or JPEG bytes) to fit instead of a fresh frame from the pooled
+        camera — with ``K`` / ``D`` when the camera is not pooled."""
+        args = {"serial_number": str(serial_number), "request": request}
+        if K is not None:
+            args["K"] = K
+        if D is not None:
+            args["D"] = D
+        if limits:
+            args["limits"] = limits
+        if photo is None:
+            reply, binary = self._send("camera_fit", args, timeout=timeout)
+        else:
+            if not isinstance(photo, (bytes, bytearray)):
+                with open(photo, "rb") as f:
+                    photo = f.read()
+            reply, binary = self._send_with_binary("camera_fit", args, bytes(photo), timeout=timeout)
+        return {k: v for k, v in reply.items() if k not in ("id", "stat", "binary_follows")}, binary
 
     def detection_get_img(self, name, type="img", quality=85, max_side=None, timeout=None):
         """The detection's last image as (jpeg_bytes, meta). ``max_side``
