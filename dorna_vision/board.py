@@ -33,16 +33,6 @@ refine method
     CORNER_REFINE_CONTOUR,
     CORNER_REFINE_APRILTAG
 """
-# Only what every OpenCV build has: the Jetson's (NVIDIA's 4.8, no contrib)
-# lacks cv.aruco's old functions: detectMarkers, interpolateCornersCharuco,
-# estimatePose*. The code below makes the calls they wrap.
-
-def _marker_pose(obj, corners, camera_matrix, dist_coeffs):
-    """One marker's pose from its 4 corners: rvec, tvec, each (3,) float32."""
-    _, rvec, tvec = cv.solvePnP(obj, corners.reshape(4, 1, 2), camera_matrix, dist_coeffs)
-    return rvec.reshape(3).astype(np.float32), tvec.reshape(3).astype(np.float32)
-
-
 class Aruco(object):
     """High-accuracy ArUco detector with pose estimation."""
     def __init__(self,
@@ -74,10 +64,7 @@ class Aruco(object):
         self.prms.maxMarkerPerimeterRate      = 4.0
         self.prms.polygonalApproxAccuracyRate = 0.02
         # Corner refinement (APRILTAG style)
-        # SUBPIX is done in _refine_subpix: OpenCV 4.8 (the Jetson's) refines a
-        # small marker with the full window, onto its neighbours' corners
-        self.prms.cornerRefinementMethod        = getattr(
-            cv.aruco, "CORNER_REFINE_NONE" if self.refine == "CORNER_REFINE_SUBPIX" else self.refine)
+        self.prms.cornerRefinementMethod        = getattr(cv.aruco, self.refine)
         self.prms.cornerRefinementWinSize       = 31
         self.prms.cornerRefinementMaxIterations = 100
         self.prms.cornerRefinementMinAccuracy   = 1e-7
@@ -86,20 +73,6 @@ class Aruco(object):
         board = cv.aruco.generateImageMarker(self.dictionary, marker_id, self.marker_size)
         cv.imwrite(board_path, board)
         ownership.own(board_path)
-
-    def _refine_subpix(self, gray, corners):
-        """CORNER_REFINE_SUBPIX as OpenCV 4.10 does it: each marker's window is
-        0.3 of one of its cells, at most cornerRefinementWinSize. In place."""
-        cells = self.dictionary.markerSize + 2 * self.prms.markerBorderBits
-        for c in corners:
-            pts = c.reshape(4, 2)
-            cell = np.linalg.norm(pts - np.roll(pts, -1, axis=0), axis=1).mean() / cells
-            win = min(max(1, round(0.3 * float(cell))), self.prms.cornerRefinementWinSize)
-            cv.cornerSubPix(
-                gray, c, winSize=(win, win), zeroZone=(-1, -1),
-                criteria=(cv.TERM_CRITERIA_EPS | cv.TERM_CRITERIA_MAX_ITER,
-                          self.prms.cornerRefinementMaxIterations, self.prms.cornerRefinementMinAccuracy)
-            )
 
     def corner(self, img):
         """
@@ -112,9 +85,8 @@ class Aruco(object):
         #gray = cv.createCLAHE(clipLimit=2.0, tileGridSize=(8,8)).apply(gray)
         gray = cv.GaussianBlur(gray, (3, 3), 0)
 
-        corners_up, ids, rejected_up = cv.aruco.ArucoDetector(self.dictionary, self.prms).detectMarkers(gray)
-        if self.refine == "CORNER_REFINE_SUBPIX":
-            self._refine_subpix(gray, corners_up)
+        corners_up, ids, rejected_up = cv.aruco.detectMarkers(gray, self.dictionary, parameters=self.prms)
+
 
         if self.subpix and corners_up:
             for c in corners_up:
@@ -130,7 +102,7 @@ class Aruco(object):
 
     def pose(self, img, camera_matrix, dist_coeffs):
         """
-        Each marker's pose (solvePnP); its origin is the marker's top-left corner.
+        Pose via OpenCV's ArUco estimator (uses estimatePoseSingleMarkers).
         Returns rvecs, tvecs with shape (N,3), corners, ids, gray.
         """
         corners, ids, rejected, gray = self.corner(img)
@@ -139,13 +111,16 @@ class Aruco(object):
             return np.empty((0,3), np.float32), np.empty((0,3), np.float32), corners, ids, gray
 
         # Pose estimation
-        m = float(self.marker_length)
-        obj = np.array([[0, 0, 0], [m, 0, 0], [m, m, 0], [0, m, 0]], dtype=np.float32)
-        poses = [_marker_pose(obj, c, camera_matrix, dist_coeffs) for c in corners]
-        rvecs = np.array([p[0] for p in poses])
-        tvecs = np.array([p[1] for p in poses])
+        prm = cv.aruco.EstimateParameters()
+        prm.pattern = cv.aruco.ARUCO_CW_TOP_LEFT_CORNER
+        rvecs_e, tvecs_e, _ = cv.aruco.estimatePoseSingleMarkers(
+            corners, float(self.marker_length), camera_matrix, dist_coeffs, estimateParameters=prm
+        )
+        rvecs = rvecs_e.reshape(-1,3).astype(np.float32)
+        tvecs = tvecs_e.reshape(-1,3).astype(np.float32)
 
         # Enforce cheirality (Z>0), retry with reversed winding if needed
+        m = float(self.marker_length)
         obj_cw  = np.array([[-m/2,  m/2, 0.0],
                             [ m/2,  m/2, 0.0],
                             [ m/2, -m/2, 0.0],
@@ -156,7 +131,12 @@ class Aruco(object):
             if tvecs[i,2] > 0:
                 continue
             img_pts = corners[i].reshape(4,2).astype(np.float32)
-            r_alt, t_alt = _marker_pose(obj_cw, img_pts[[0,3,2,1], :], camera_matrix, dist_coeffs)
+            img_rev = img_pts[[0,3,2,1], :][None,...].astype(np.float32)
+            r_alt, t_alt, _ = cv.aruco.estimatePoseSingleMarkers(
+                [img_rev], float(self.marker_length), camera_matrix, dist_coeffs
+            )
+            r_alt = r_alt.reshape(3).astype(np.float32)
+            t_alt = t_alt.reshape(3).astype(np.float32)
 
             def reproj_err(rvec, tvec, obj):
                 proj, _ = cv.projectPoints(obj, rvec.reshape(3,1), tvec.reshape(3,1), camera_matrix, dist_coeffs)
@@ -303,7 +283,7 @@ class Charuco(object):
             - marker corners already refined at upsampled scale
             - the ORIGINAL gray (gray0)
         2) Reconstruct the UPSAMPLED gray (exactly as Aruco.corner does)
-        3) Scale those same marker corners up to that gray
+        3) Prune & refine those same marker corners (but scaled up) on that gray
         4) Interpolate Charuco intersections on that gray
         5) SubPix-refine the intersections (still on upsampled gray)
         6) Down-scale the Charuco intersections and return them
@@ -325,11 +305,24 @@ class Charuco(object):
         # 3) scale your marker corners *back up* to match gray_up coords
         mk_up = [ (c * self.scale).astype(np.float32) for c in marker_corners ]
 
-        # 4) interpolate chessboard intersections
-        charuco_up, charuco_ids, _, _ = cv.aruco.CharucoDetector(self.board).detectBoard(
-            gray_up, markerCorners=mk_up, markerIds=marker_ids
+        #    prune + snap to board
+        cv.aruco.refineDetectedMarkers(
+            gray_up,
+            self.board,
+            mk_up,
+            marker_ids,
+            marker_rejected,
+            camera_matrix,
+            dist_coeffs
         )
-        resp = 0 if charuco_ids is None else len(charuco_ids)
+
+        # 4) interpolate chessboard intersections
+        resp, charuco_up, charuco_ids = cv.aruco.interpolateCornersCharuco(
+            markerCorners=mk_up,
+            markerIds=marker_ids,
+            image=gray_up,
+            board=self.board
+        )
 
         # 5) optional sub-pixel refine on the UPSAMPLED intersections
         if resp > 0 and self.subpix:
@@ -357,10 +350,20 @@ class Charuco(object):
             return None, None, charuco_corners, charuco_ids, gray_orig, None
 
         # 2) Initial estimate (seed)
-        obj_seed, img_seed = self.board.matchImagePoints(charuco_corners, charuco_ids)
-        retval, rvec, tvec = cv.solvePnP(obj_seed, img_seed, camera_matrix, dist_coeffs)
+        rvec0 = np.zeros((3,1), dtype=np.float64)
+        tvec0 = np.zeros((3,1), dtype=np.float64)
+        retval, rvec_seed, tvec_seed = cv.aruco.estimatePoseCharucoBoard(
+            charuco_corners,
+            charuco_ids,
+            self.board,
+            camera_matrix,
+            dist_coeffs,
+            rvec0,
+            tvec0
+        )
         if not retval:
             return None, None, charuco_corners, charuco_ids, gray_orig, None
+        rvec, tvec = rvec_seed, tvec_seed
 
         # 3) Build the matching 3D points for each detected corner
         size_x, size_y = self.board.getChessboardSize()   # e.g. (7,7) squares

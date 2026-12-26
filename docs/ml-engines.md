@@ -217,8 +217,9 @@ for a Pi, `training_notebooks/jetson/` for a Jetson.
 ## Setting up a Jetson
 
 The install is the `upgrade` repo's `jetson` branch (its README): JetPack
-7.2.1 — CUDA 13.2, TensorRT 10.16, NVIDIA's OpenCV 4.8 — with every python
-package in one venv, `/opt/dorna/venv`, first on every PATH (so `sudo
+7.2.1 — CUDA 13.2, TensorRT 10.16 — with every python
+package (OpenCV contrib 4.10 among them, as on the Pis: elp and aruco need
+contrib) in one venv, `/opt/dorna/venv`, first on every PATH (so `sudo
 python3` / `sudo pip3` are the venv's). It installs the same branches as
 the Pis (this repo's `pro`, workspace's `main`); only the install differs.
 
