@@ -98,6 +98,15 @@ def test():
     ok("newest: never the same photo twice", all(b > a for a, b in zip(ts, ts[1:])))
     time.sleep(1); ok("newest: not behind after a pause", time.time() - cam.history.newest(ts[-1]).t < 0.6)
 
+    # a watcher's look: what it says it looked at is the ROI it was given, in the camera's pixels
+    c.detection_add("look", camera_serial_number=SN, detection={"cmd": "aruco"})
+    two = [[[400, 400], [2000, 400], [2000, 1600], [400, 1600]], [[1600, 400], [3200, 400], [3200, 1600], [1600, 1600]]]
+    _, jpeg, m = c.detection_photo("look", time.time(), roi={"corners": two, "crop": True}, img=True)
+    ok("look: two plates that overlap, one outline", len(m["area"]) == 1 and jpeg and np.allclose(
+        [np.min(m["area"][0], 0), np.max(m["area"][0], 0)], [[400, 400], [3200, 1600]], atol=8), m["area"])
+    ok("look: no area is the whole photo", c.detection_photo("look", time.time())[2]["area"] == [])
+    c.detection_remove("look")
+
     t = time.time(); t0 = time.perf_counter()
     mp4, full, m = c.camera_clip(SN, t - 2, t)
     took = time.perf_counter() - t0

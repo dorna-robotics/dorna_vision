@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dorna_vision"
-version = "2.6.0"
+version = "2.6.1"
 description = "Dorna vision package — detection pipeline and WebSocket server"
 readme = "README.md"
 license = {text = "MIT"}

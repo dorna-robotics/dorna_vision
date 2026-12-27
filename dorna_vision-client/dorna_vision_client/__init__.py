@@ -873,13 +873,15 @@ class VisionClient(object):
         camera is not asked, no other detection waits. ``roi`` and the results are in
         the camera's pixels. Returns ``(results, jpeg, meta)``: the jpeg is
         the picture as the detection draws it, when something was found or
-        with ``img=True``, else None; meta: ``t``, ``size``, ``scale``."""
+        with ``img=True``, else None; meta: ``t``, ``size``, ``scale``,
+        ``area`` (the outlines of what was looked at, in the camera's
+        pixels; [] = the whole photo)."""
         args = {"name": name, "after": after, "scale": scale, "img": img, "timeout": timeout}
         if roi is not None:
             args["roi"] = roi
         reply = self._send("detection_photo", args, timeout=timeout + self._default_timeout)
         reply, jpeg = reply if isinstance(reply, tuple) else (reply, None)
-        return reply["valid"], jpeg, {k: reply[k] for k in ("t", "size", "scale")}
+        return reply["valid"], jpeg, {k: reply[k] for k in ("t", "size", "scale", "area")}
 
     def detection_get_img(self, name, type="img", quality=85, max_side=None, timeout=None):
         """The detection's last image as (jpeg_bytes, meta). ``max_side``

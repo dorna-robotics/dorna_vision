@@ -24,7 +24,8 @@ the start and the bound - the fit stays within 50 mm / 5 deg of it, so no other 
      edge well above chance), neighbours (beats each one-hole slide by >= 20 %).
 
 :func:`fit` returns (result, picture): result["result"] is "PASS" or "FAIL"; on PASS result["tvec"] / result["rvec"]
-are the camera (the lens frame) in world - mm / rotation vector in degrees, as a detection reports a pose.
+are the camera (the lens frame) in world - mm / rotation vector in degrees, as a detection reports a pose, and
+result["outlines"] the plates in the photo's pixels, their sides bent as the lens bends them.
 """
 import time
 
@@ -241,7 +242,10 @@ def fit(img, K, D, request, limits=None):
         cv2.circle(vis, (int(x), int(y)), 5, (255, 255, 0) if e < HOLE_TOL else (255, 0, 255), 2)
     T = np.eye(4); T[:3, :3] = R.T; T[:3, 3] = C                          # camera -> world
     xyzabc = dorna_pose.T_to_xyzabc(T)
-    extra = {"tvec": [float(v) for v in xyzabc[:3]], "rvec": [float(v) for v in xyzabc[3:]], "cell": [bi, bj],
+    along = np.linspace(0, 1, 16, endpoint=False)[:, None]
+    outlines = [proj(p, np.vstack([a + (b - a) * along for a, b in zip(o, np.roll(o, -1, axis=0))])).tolist()
+                for o in (np.asarray(q, float) for q in request["plates"])]
+    extra = {"outlines": outlines, "tvec": [float(v) for v in xyzabc[:3]], "rvec": [float(v) for v in xyzabc[3:]], "cell": [bi, bj],
              "chance": round(CHANCE, 3), "size": [W, H], "fit": {"holes": len(hi), "plates": fc["plates"]},
              "rivals": riv, "limits": LIM}
     return _result(gates, laps, t_start, extra), _picture(vis, gates, drawn=True)

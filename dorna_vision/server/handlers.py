@@ -459,7 +459,8 @@ def detection_photo(session, args):
     waits for it), at ``scale``. For something that looks all the time: the camera is not
     asked, so it runs beside every other detection. ``roi`` as the
     detection's, in the camera's pixels, for this run. -> ``valid`` (the
-    camera's pixels), ``t``, ``size``; with ``img`` True, or when something
+    camera's pixels), ``t``, ``size``, ``area`` (the outlines of what was
+    looked at, [] = everything); with ``img`` True, or when something
     was found, the picture as the detection draws it (a JPEG)."""
     name = args.get("name")
     if not name:
@@ -468,9 +469,9 @@ def detection_photo(session, args):
     scale = _scale(args)
     history = _history(session, {"serial_number": session.detection_camera_serial_number(name)})
     shot = history.newest(float(args["after"]), timeout=float(args.get("timeout", 3.0)))
-    valid = det.run_photo(_shrunk(shot.jpeg, scale), shot.t, scale, roi=args.get("roi"))
+    valid, area = det.run_photo(_shrunk(shot.jpeg, scale), shot.t, scale, roi=args.get("roi"))
     reply = {"name": name, "valid": _to_jsonable(valid), "t": shot.t,
-             "size": [shot.width, shot.height], "scale": scale}
+             "size": [shot.width, shot.height], "scale": scale, "area": area}
     if not valid and not args.get("img"):
         return reply
     ok, buf = cv.imencode(".jpg", det.img, [int(cv.IMWRITE_JPEG_QUALITY), 80])

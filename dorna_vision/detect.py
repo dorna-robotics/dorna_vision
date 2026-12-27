@@ -716,7 +716,8 @@ class Detection(object):
         """Run on a photo already taken: ``img`` at ``scale`` of the
         camera's size (1, 0.5, 0.25), taken at ``t``. ``roi`` (default the
         detection's own) and every result are in the camera's own pixels.
-        The camera is not touched."""
+        The camera is not touched. -> (the results, the outlines of what was
+        looked at: ROI.outlines)"""
         def sized(v, by):                       # a point, a polygon, or several
             return float(v) * by if np.ndim(v) == 0 else [sized(x, by) for x in v]
         with self._run_lock:
@@ -736,7 +737,7 @@ class Detection(object):
                 for key in ("center", "corners", "polygon"):
                     if key in r:
                         r[key] = sized(r[key], 1 / scale)
-            return valid
+            return valid, sized(self.looked_at.outlines(), 1 / scale)
 
     def _run(self, data=None, **kwargs):
         # return
@@ -828,7 +829,7 @@ class Detection(object):
             box = roi_kwargs.pop("box", None)
             if "corners" not in roi_kwargs and box is not None:
                 roi_kwargs["corners"] = self.box_to_corners(box)
-            _roi = ROI(img_adjust, **roi_kwargs)
+            _roi = self.looked_at = ROI(img_adjust, **roi_kwargs)
             img_roi = _roi.img
 
             # thr
@@ -1074,7 +1075,7 @@ class Detection(object):
                     retval = [{"timestamp": camera_data["timestamp"], "cls": "cam_fit", "conf": 1,
                                "center": [width / 2, height / 2], "corners": [[0, 0], [width, 0], [width, height], [0, height]],
                                "tvec": res["tvec"], "rvec": res["rvec"], "gates": res["gates"], "fit": res["fit"],
-                               "rivals": res["rivals"], "seconds": res["seconds"]}] if res["result"] == "PASS" else []
+                               "rivals": res["rivals"], "seconds": res["seconds"], "outlines": res["outlines"]}] if res["result"] == "PASS" else []
                 elif self.detection["cmd"] == "foreign_object":
                     # What the frame has that the reference frame does not. The reference is the whole adjusted
                     # frame of a run with reference=True (nothing is found on that run); each check puts THIS run's

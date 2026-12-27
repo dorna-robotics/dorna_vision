@@ -133,6 +133,7 @@ class ROI(object):
         self.polygons = [bound(self.offset_polygon(p, offset) if offset else p) for p in self._polygons(corners)]
         self.exclude = [bound(p) for p in self._polygons(exclude)]
 
+        self.mask = None
         if not self.polygons and not self.exclude:
             self.img = img.copy()
             return
@@ -153,11 +154,23 @@ class ROI(object):
 
         if inv:
             mask = 1 - mask
+        self.mask = mask
 
         # the fill drawn, not np.full(shape, color): a tuple fill is ~15x slower
         out = np.empty((h, w) + img.shape[2:], dtype=img.dtype)
         cv.rectangle(out, (0, 0), (w - 1, h - 1), color, cv.FILLED)
         self.img = cv.copyTo(img[y:y+h, x:x+w], mask, out)
+
+    def outlines(self):
+        """What is looked at, as polygons [[[x, y], ...], ...] in original
+        pixels: the area with offset, exclude and inv applied, polygons that
+        overlap joined into one, a hole its own polygon, the other way
+        round. [] = the whole image."""
+        if self.mask is None:
+            return []
+        found, _ = cv.findContours(self.mask, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE)
+        found = [cv.approxPolyDP(c, 2.0, True).reshape(-1, 2) + (self.x, self.y) for c in found]
+        return [p.tolist() for p in found if len(p) >= 3]
 
     @staticmethod
     def _polygons(corners):
