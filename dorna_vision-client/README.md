@@ -160,6 +160,17 @@ vc.detection_add("tube_od", camera_serial_number=sn, config="vision/tube_od.yaml
   the call; `config={"server": "/abs/file.yaml"}` names one on the vision unit.
 - The reply's `config` is the merged result (never a key).
 
+## A continuous camera
+
+A **continuous** camera keeps its photos of the last seconds in the server's
+memory, for as long as this client is connected:
+
+```python
+vc.camera_record(sn, history_s=2, fps=10)                # history_s=0 ends it
+jpeg, meta = vc.camera_photo(sn, before=t, scale=0.5)    # the last photo before t (time.time()); after=t: the first one after
+mp4, full, meta = vc.camera_clip(sn, t - 2, t)           # those seconds as a video + the last photo in full
+```
+
 ## VLM detections — a vision-language model as a detection
 
 A `vlm` detection asks a hosted vision-language model about the frame instead

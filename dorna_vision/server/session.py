@@ -27,6 +27,7 @@ class ClientSession(object):
         self._lock = threading.Lock()
         self._detections = {}                      # name -> Detection
         self._detection_camera_serial = {}         # name -> camera serial_number (for executor lookup)
+        self._recording = set()                    # cameras this client made continuous
         # Client save: the websocket handler sets this to its sink; every
         # detection this session adds sends its client_save_img frames
         # through it, so they reach only the client that owns the detection.
@@ -40,6 +41,16 @@ class ClientSession(object):
     def camera_remove(self, serial_number):
         self.camera_pool.release(serial_number)
         return True
+
+    def camera_record(self, serial_number, history_s, fps):
+        """Continuous from now on, for as long as this client is connected
+        (``close``); ``history_s`` 0 ends it."""
+        if history_s:
+            self.camera_pool.record(serial_number, self, history_s, fps)
+            self._recording.add(serial_number)
+        else:
+            self.camera_pool.record_stop(serial_number, self)
+            self._recording.discard(serial_number)
 
     # ---------------- robot (server-global) ----------------
 
@@ -137,7 +148,14 @@ class ClientSession(object):
     # ---------------- cleanup ----------------
 
     def close(self):
-        """Called when the websocket disconnects. Releases detections only."""
+        """Called when the websocket disconnects. Releases this client's
+        detections and ends its continuous cameras (on each camera's own
+        executor: the thread that calls this must not wait for a camera)."""
+        for sn in self._recording:
+            ex = self.camera_pool.executor(sn)
+            if ex is not None:
+                ex.submit(self.camera_pool.record_stop, sn, self)
+        self._recording.clear()
         with self._lock:
             dets = dict(self._detections)
             self._detections.clear()

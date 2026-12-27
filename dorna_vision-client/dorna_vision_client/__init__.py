@@ -831,6 +831,41 @@ class VisionClient(object):
         )
         return binary, {k: v for k, v in reply.items() if k not in ("id", "stat", "binary_follows")}
 
+    # A continuous camera: the server keeps its photos of the last seconds
+    # in memory. These answer from there — no detection waits for them.
+
+    def camera_record(self, serial_number, history_s=2, fps=10, timeout=30):
+        """Make the camera continuous: ``fps`` photos a second, the last
+        ``history_s`` seconds kept on the server. Until ``history_s=0``, or
+        until this client disconnects. Returns what is kept, or None."""
+        return self._send("camera_record", {"serial_number": serial_number, "history_s": history_s, "fps": fps},
+                          timeout=timeout).get("history")
+
+    def camera_photo(self, serial_number, before=None, after=None, scale=1, quality=90, timeout=3):
+        """The last photo taken before the moment ``before`` (time.time()),
+        or the first one after ``after`` — waits up to ``timeout`` s for it.
+        ``scale`` 1, 0.5 or 0.25. Returns ``(jpeg bytes, meta)``; meta: ``t``,
+        ``size`` (the full photo's), ``scale``, and what the camera says about
+        the photo (OAK: ``exposure_us``, ``iso``, ``wb_k``)."""
+        args = {"serial_number": serial_number, "scale": scale, "quality": quality, "timeout": timeout}
+        if before is not None:
+            args["before"] = before
+        if after is not None:
+            args["after"] = after
+        reply, binary = self._send("camera_photo", args, timeout=timeout + self._default_timeout)
+        return binary, {k: v for k, v in reply.items() if k not in ("id", "stat", "binary_follows")}
+
+    def camera_clip(self, serial_number, t0, t1, scale=0.5, timeout=3):
+        """What the camera saw from ``t0`` to ``t1``: ``(mp4 bytes, jpeg
+        bytes, meta)`` — the video at ``scale``, the last photo in full, and
+        meta: ``frames`` (one entry per video frame: ``t`` and the camera's
+        settings), ``photo`` (the same for the full photo), ``size``,
+        ``scale``."""
+        reply, binary = self._send("camera_clip", {"serial_number": serial_number, "t0": t0, "t1": t1,
+                                                   "scale": scale, "timeout": timeout}, timeout=60)
+        n = reply["photo_bytes"]
+        return binary[n:], binary[:n], {k: reply[k] for k in ("frames", "photo", "size", "scale")}
+
     def detection_get_img(self, name, type="img", quality=85, max_side=None, timeout=None):
         """The detection's last image as (jpeg_bytes, meta). ``max_side``
         asks the server to downscale so the longest side is at most that

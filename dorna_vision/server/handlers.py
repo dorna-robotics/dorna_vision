@@ -15,6 +15,7 @@ the camera's single-worker executor (see CAMERA_BOUND in ws_handler). That
 executor is resolved from the detection's camera serial number.
 """
 import cv2 as cv
+import numpy as np
 
 
 # -------------------- hello --------------------
@@ -145,6 +146,7 @@ def camera_info(session, args):
         out["source"] = cam.intr_source
     except Exception as ex:
         out["K"], out["D"], out["intr_error"] = None, None, str(ex)
+    out["history"] = cam.history.info() if cam.history is not None else None
     # Focus / exposure / gain / WB — each reported by the camera that has
     # it, absent on the others. A read that fails says so in its entry.
     if hasattr(cam, "focus_info"):
@@ -359,6 +361,121 @@ def camera_get_img(session, args):
         raise RuntimeError("jpeg encode failed")
     meta = {"serial_number": sn, "type": kind, "shape": list(img.shape), "encoding": "jpeg", "quality": quality}
     return (meta, buf.tobytes())
+
+
+# -------------------- a continuous camera --------------------
+#
+# The camera keeps its photos of the last seconds in memory (camera/history.py).
+# These three read that memory: they never touch the camera, so they run
+# beside its detections (not in CAMERA_BOUND) and slow none of them.
+
+_SCALES = {1: None, 0.5: cv.IMREAD_REDUCED_COLOR_2, 0.25: cv.IMREAD_REDUCED_COLOR_4}
+
+
+def _history(session, args):
+    sn = args.get("serial_number")
+    if not sn:
+        raise ValueError("serial_number is required")
+    cam = session.camera_pool.get(sn)
+    if cam is None:
+        raise ValueError("camera not found: %s" % sn)
+    if cam.history is None:
+        raise ValueError("camera %s does not record: camera_record first" % sn)
+    return cam.history
+
+
+def _scale(args):
+    scale = args.get("scale", 1)
+    if scale not in _SCALES:
+        raise ValueError("scale must be 1, 0.5 or 0.25, got %r" % (scale,))
+    return scale
+
+
+def _shrunk(jpeg, scale):
+    """The photo at ``scale``: a JPEG unpacks to a half or a quarter
+    directly, several times faster than the whole picture and a resize."""
+    img = cv.imdecode(np.frombuffer(jpeg, np.uint8), _SCALES[scale] or cv.IMREAD_COLOR)
+    if img is None:
+        raise RuntimeError("a photo in the history does not decode")
+    return img
+
+
+def _shot_meta(shot):
+    return {"t": round(shot.t, 3), **shot.info}
+
+
+def camera_record(session, args):
+    """Make a pooled camera continuous: it keeps its photos of the last
+    ``history_s`` seconds, ``fps`` a second, in this server's memory. It
+    lasts as long as this connection; ``history_s: 0`` ends it now. ->
+    what it keeps."""
+    sn = args.get("serial_number")
+    if not sn:
+        raise ValueError("serial_number is required")
+    history_s = float(args.get("history_s", 0))
+    session.camera_record(sn, history_s, float(args["fps"]) if history_s else 0)
+    history = session.camera_pool.get(sn).history
+    return {"serial_number": sn, "history": history.info() if history is not None else None}
+
+
+def camera_photo(session, args):
+    """One photo of a continuous camera as JPEG: the last one taken before
+    ``before``, or the first one taken after ``after`` (time.time(); waits
+    for it, at most ``timeout`` s). ``scale`` 1 (as the camera made it),
+    0.5 or 0.25 at ``quality``. The reply says when it was taken (``t``),
+    its full ``size`` and the camera's settings for it."""
+    history, scale = _history(session, args), _scale(args)
+    shot = history.photo(before=args.get("before"), after=args.get("after"),
+                         timeout=float(args.get("timeout", 3.0)))
+    jpeg = shot.jpeg
+    if scale != 1:
+        ok, buf = cv.imencode(".jpg", _shrunk(jpeg, scale),
+                              [int(cv.IMWRITE_JPEG_QUALITY), int(args.get("quality", 90))])
+        if not ok:
+            raise RuntimeError("jpeg encode failed")
+        jpeg = buf.tobytes()
+    return ({**_shot_meta(shot), "size": [shot.width, shot.height], "scale": scale}, jpeg)
+
+
+def camera_clip(session, args):
+    """What a continuous camera saw from ``t0`` to ``t1``, as one reply:
+    the photo nearest to ``t1`` in full (the first ``photo_bytes`` of the
+    binary) and all of them as an MP4 at ``scale`` (the rest). ``photo`` /
+    ``frames`` say when each was taken; a frame's place in the video is its
+    own time since the first."""
+    history, scale = _history(session, args), _scale(args)
+    t0, t1 = float(args["t0"]), float(args["t1"])
+    shots = history.between(t0, t1, timeout=float(args.get("timeout", 3.0)))
+    last = shots[-1]
+    video = _mp4([(s.t, _shrunk(s.jpeg, scale)) for s in shots], history.fps)
+    return ({"photo": _shot_meta(last), "photo_bytes": len(last.jpeg),
+             "frames": [_shot_meta(s) for s in shots],
+             "size": [last.width, last.height], "scale": scale}, last.jpeg + video)
+
+
+def _mp4(pictures, fps):
+    """[(time, BGR image)] -> H.264 MP4 bytes; every frame keeps its own
+    time (1/1000 s). crf 20: about as good as the photos it is made of. A
+    key frame every 10, so a viewer can step to any moment."""
+    import io
+    from fractions import Fraction
+    import av
+    h, w = pictures[0][1].shape[:2]
+    out = io.BytesIO()
+    with av.open(out, "w", format="mp4") as mp4:
+        stream = mp4.add_stream("libx264", rate=max(1, round(fps)))
+        stream.width, stream.height, stream.pix_fmt = w - w % 2, h - h % 2, "yuv420p"
+        stream.time_base = stream.codec_context.time_base = Fraction(1, 1000)
+        stream.codec_context.thread_count = 2
+        stream.codec_context.gop_size = 10
+        stream.options = {"preset": "veryfast", "crf": "20", "bf": "0"}
+        for t, img in pictures:
+            frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(img[:stream.height, :stream.width]), format="bgr24")
+            frame.time_base = Fraction(1, 1000)
+            frame.pts = round((t - pictures[0][0]) * 1000)
+            mp4.mux(stream.encode(frame))
+        mp4.mux(stream.encode())
+    return out.getvalue()
 
 
 # -------------------- robot --------------------
@@ -803,6 +920,9 @@ HANDLERS = {
     "camera_exposure": camera_exposure,
     "camera_gain": camera_gain,
     "camera_wb": camera_wb,
+    "camera_record": camera_record,
+    "camera_photo": camera_photo,
+    "camera_clip": camera_clip,
     "camera_get_img": camera_get_img,
     "robot_add": robot_add,
     "robot_remove": robot_remove,
@@ -849,6 +969,7 @@ CAMERA_BOUND = {
     "camera_exposure",
     "camera_gain",
     "camera_wb",
+    "camera_record",
 }
 
 

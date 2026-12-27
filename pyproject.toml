@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dorna_vision"
-version = "2.4.0"
+version = "2.5.0"
 description = "Dorna vision package — detection pipeline and WebSocket server"
 readme = "README.md"
 license = {text = "MIT"}
@@ -24,6 +24,7 @@ dependencies = [
     "shapely",
     "pyyaml",              # config files (dorna_vision.config); the TensorRT OCR models' own config
     "tornado",
+    "av",                  # the MP4 of camera_clip (its wheel carries FFmpeg + x264, on Pi and Jetson)
     "paho-mqtt>=2.0",      # device health publishing per docs/device-mqtt-spec.md
     "dorna_devices>=0.1",  # device protocol + MQTTDeviceAdapter + AutoRecover
     #"camera",              # Dorna RealSense camera API (server/pools.py)

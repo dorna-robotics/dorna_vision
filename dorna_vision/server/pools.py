@@ -80,6 +80,7 @@ class CameraPool(object):
         self._adapters = {}     # serial_number -> MQTTDeviceAdapter
         self._recovers = {}     # serial_number -> AutoRecover
         self._types = {}        # serial_number -> "d405" | "ueye_xs"
+        self._recording = {}    # serial_number -> the sessions that want it continuous
 
         self._mqtt_enabled = mqtt_enabled
         self._mqtt_broker_host = mqtt_broker_host
@@ -281,6 +282,7 @@ class CameraPool(object):
             cam = self._cameras.pop(serial_number)
             self._refs.pop(serial_number, None)
             self._types.pop(serial_number, None)
+            self._recording.pop(serial_number, None)
             executor = self._executors.pop(serial_number, None)
             adapter = self._adapters.pop(serial_number, None)
             recover = self._recovers.pop(serial_number, None)
@@ -307,6 +309,30 @@ class CameraPool(object):
     def get(self, serial_number):
         with self._lock:
             return self._cameras.get(serial_number)
+
+    # ── Continuous cameras (camera/history.py) ──────────────────────────
+    # A pooled camera outlives the client that added it; its history must
+    # not: it is memory, and on some cameras work. So it runs while at
+    # least one client that asked for it is connected. Both are called on
+    # the camera's own executor, one at a time.
+
+    def record(self, serial_number, session, history_s, fps):
+        """``session`` wants this camera continuous. Asked again, or by a
+        second client: the newest values apply."""
+        cam = self.get(serial_number)
+        if cam is None:
+            raise ValueError("camera not found: %s" % serial_number)
+        cam.record(history_s, fps)
+        with self._lock:
+            self._recording.setdefault(serial_number, set()).add(session)
+
+    def record_stop(self, serial_number, session):
+        with self._lock:
+            sessions = self._recording.get(serial_number, set())
+            sessions.discard(session)
+            cam = None if sessions else self._cameras.get(serial_number)
+        if cam is not None:
+            cam.record_stop()
 
     def executor(self, serial_number):
         with self._lock:
