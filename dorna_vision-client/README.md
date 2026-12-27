@@ -169,6 +169,7 @@ memory, for as long as this client is connected:
 vc.camera_record(sn, history_s=2, fps=10)                # history_s=0 ends it
 jpeg, meta = vc.camera_photo(sn, before=t, scale=0.5)    # the last photo before t (time.time()); after=t: the first one after
 mp4, full, meta = vc.camera_clip(sn, t - 2, t)           # those seconds as a video + the last photo in full
+found, jpeg, meta = vc.detection_photo("watcher", after=t)   # a detection on the newest photo later than t; pass meta["t"] next time
 ```
 
 ## VLM detections — a vision-language model as a detection

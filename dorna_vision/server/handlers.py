@@ -453,6 +453,32 @@ def camera_clip(session, args):
              "size": [last.width, last.height], "scale": scale}, last.jpeg + video)
 
 
+def detection_photo(session, args):
+    """Run a detection on a continuous camera's photo out of its memory:
+    the newest, once it is one taken later than ``after`` (time.time();
+    waits for it), at ``scale``. For something that looks all the time: the camera is not
+    asked, so it runs beside every other detection. ``roi`` as the
+    detection's, in the camera's pixels, for this run. -> ``valid`` (the
+    camera's pixels), ``t``, ``size``; with ``img`` True, or when something
+    was found, the picture as the detection draws it (a JPEG)."""
+    name = args.get("name")
+    if not name:
+        raise ValueError("name is required")
+    det = session.detection_get(name)
+    scale = _scale(args)
+    history = _history(session, {"serial_number": session.detection_camera_serial_number(name)})
+    shot = history.newest(float(args["after"]), timeout=float(args.get("timeout", 3.0)))
+    valid = det.run_photo(_shrunk(shot.jpeg, scale), shot.t, scale, roi=args.get("roi"))
+    reply = {"name": name, "valid": _to_jsonable(valid), "t": shot.t,
+             "size": [shot.width, shot.height], "scale": scale}
+    if not valid and not args.get("img"):
+        return reply
+    ok, buf = cv.imencode(".jpg", det.img, [int(cv.IMWRITE_JPEG_QUALITY), 80])
+    if not ok:
+        raise RuntimeError("jpeg encode failed")
+    return (reply, buf.tobytes())
+
+
 def _mp4(pictures, fps):
     """[(time, BGR image)] -> H.264 MP4 bytes; every frame keeps its own
     time (1/1000 s). crf 20: about as good as the photos it is made of. A
@@ -923,6 +949,7 @@ HANDLERS = {
     "camera_record": camera_record,
     "camera_photo": camera_photo,
     "camera_clip": camera_clip,
+    "detection_photo": detection_photo,
     "camera_get_img": camera_get_img,
     "robot_add": robot_add,
     "robot_remove": robot_remove,

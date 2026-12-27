@@ -186,6 +186,8 @@ class Detection(object):
             self.init_vlm()
         if "cmd" in self.detection and self.detection["cmd"] == "foreign_object":
             self.init_foreign_object()
+        if "cmd" in self.detection and self.detection["cmd"] == "hand":
+            self.hand = HAND()          # the unit's built-in model
 
 
     def set_camera_mount(self, camera_mount):
@@ -710,6 +712,32 @@ class Detection(object):
                 return self._vlm_run_images(list(data), **kwargs)
             return self._run(data=data, **kwargs)
 
+    def run_photo(self, img, t, scale, roi=None):
+        """Run on a photo already taken: ``img`` at ``scale`` of the
+        camera's size (1, 0.5, 0.25), taken at ``t``. ``roi`` (default the
+        detection's own) and every result are in the camera's own pixels.
+        The camera is not touched."""
+        def sized(v, by):                       # a point, a polygon, or several
+            return float(v) * by if np.ndim(v) == 0 else [sized(x, by) for x in v]
+        with self._run_lock:
+            own = self.roi
+            area = dict(own if roi is None else roi)
+            for key in ("corners", "exclude"):
+                if area.get(key):
+                    area[key] = sized(area[key], scale)
+            if area.get("offset"):
+                area["offset"] = int(round(area["offset"] * scale))
+            try:
+                self.roi = area
+                valid = self._run(data={self.feed: img, "timestamp": t})
+            finally:
+                self.roi = own
+            for r in valid:
+                for key in ("center", "corners", "polygon"):
+                    if key in r:
+                        r[key] = sized(r[key], 1 / scale)
+            return valid
+
     def _run(self, data=None, **kwargs):
         # return
         self.retval = self.init_retval()
@@ -950,7 +978,7 @@ class Detection(object):
                     result = self.ocr.ocr(img_roi, **self.detection)
                     retval = [{"timestamp": camera_data["timestamp"], "cls": r[1][0], "conf": r[1][1], "center": _roi.pxl_to_orig([(sum([p[0] for p in r[0]])/len(r[0])), sum([p[1] for p in r[0]])/len(r[0])]), 
                     "corners": [_roi.pxl_to_orig(sublist) for sublist in r[0]]} for r in result]
-                elif self.detection["cmd"] in ("od", "seg", "kp"):
+                elif self.detection["cmd"] in ("od", "seg", "kp", "hand"):
                     # One result per object: its box as corners, and —
                     # seg — its outline as `polygon`, kp — its keypoints
                     # as `keypoints` [{cls (the keypoint's name), conf,

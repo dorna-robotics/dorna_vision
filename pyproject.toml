@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dorna_vision"
-version = "2.5.0"
+version = "2.6.0"
 description = "Dorna vision package — detection pipeline and WebSocket server"
 readme = "README.md"
 license = {text = "MIT"}
@@ -60,6 +60,7 @@ include = ["dorna_vision*"]
 dorna_vision = [
     "model/ocr/*",
     "model/foreign_object.onnx",
+    "model/hand.pkl",
     "server/web/index.html",
     "server/web/static/*",
     "server/web/static/**/*",

@@ -93,6 +93,11 @@ def test():
     jpeg, m = c.camera_photo(SN, after=t, scale=0.25)
     ok("after: the first one after", 0 <= m["t"] - t < 0.6 and cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1).shape[0] == 750, "%.2f s after" % (m["t"] - t))
 
+    ts = [time.time()]
+    while len(ts) < 6: ts.append(cam.history.newest(ts[-1]).t)
+    ok("newest: never the same photo twice", all(b > a for a, b in zip(ts, ts[1:])))
+    time.sleep(1); ok("newest: not behind after a pause", time.time() - cam.history.newest(ts[-1]).t < 0.6)
+
     t = time.time(); t0 = time.perf_counter()
     mp4, full, m = c.camera_clip(SN, t - 2, t)
     took = time.perf_counter() - t0

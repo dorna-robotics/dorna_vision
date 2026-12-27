@@ -111,6 +111,14 @@ def FOREIGN_OBJECT(**kwargs):
     return _engine(engine).FOREIGN_OBJECT(**kwargs)
 
 
+def HAND(**kwargs):
+    """The unit's built-in hand detector (TensorRT only, for now)."""
+    engine = unit_engine()
+    if engine != "tensorrt":
+        raise ValueError("hand runs on %s only; this unit runs %s." % (_NAMES["tensorrt"], _NAMES[engine]))
+    return _engine(engine).HAND(**kwargs)
+
+
 def prepare(path):
     """
     Make a model ready to load on this unit — once per new .pkl. Returns
@@ -133,4 +141,4 @@ def fetch():
 
 
 __all__ = ["MODEL_TYPES", "ML_CMDS", "ModelNotPreparedError", "model_engine", "model_info", "unit_engine",
-           "OD", "SEG", "ROD", "KP", "CLS", "ANOM", "OCR", "FOREIGN_OBJECT", "prepare", "fetch"]
+           "OD", "SEG", "ROD", "KP", "CLS", "ANOM", "OCR", "FOREIGN_OBJECT", "HAND", "prepare", "fetch"]

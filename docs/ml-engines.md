@@ -69,6 +69,13 @@ engine, `trt.py` the TensorRT engine, `common.py` what both share.
   and the foreign-object model's from the package
   (`dorna_vision/model/foreign_object.onnx`, a new model is a new commit) —
   once per unit, the upgrade runs it. The foreign-object model is TensorRT only.
+  So is the hand model (`cmd: hand`, `dorna_vision/model/hand.pkl`: RF-DETR
+  Small, one class `hand`). A newly trained one goes through
+  `tools/ship_model.py best.pkl dorna_vision/model/hand.pkl` (half the size,
+  for GitHub's 100 MB limit), is committed, and reaches every unit with its
+  next upgrade. **What is there now is a stand-in**: the
+  COCO person class under that name, until one is trained on top-view
+  photos of benches.
 - **One inference context per thread** on both engines (OpenVINO infer
   requests, TensorRT execution contexts), so the server's worker threads
   infer concurrently on one model.

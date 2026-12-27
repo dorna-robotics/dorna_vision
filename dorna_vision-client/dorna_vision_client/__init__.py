@@ -866,6 +866,21 @@ class VisionClient(object):
         n = reply["photo_bytes"]
         return binary[n:], binary[:n], {k: reply[k] for k in ("frames", "photo", "size", "scale")}
 
+    def detection_photo(self, name, after, scale=0.25, roi=None, img=False, timeout=3):
+        """Run the detection on a continuous camera's newest photo, once it
+        is one taken later than ``after`` (time.time(); pass the last
+        ``t`` and no photo comes twice), out of the server's memory: the
+        camera is not asked, no other detection waits. ``roi`` and the results are in
+        the camera's pixels. Returns ``(results, jpeg, meta)``: the jpeg is
+        the picture as the detection draws it, when something was found or
+        with ``img=True``, else None; meta: ``t``, ``size``, ``scale``."""
+        args = {"name": name, "after": after, "scale": scale, "img": img, "timeout": timeout}
+        if roi is not None:
+            args["roi"] = roi
+        reply = self._send("detection_photo", args, timeout=timeout + self._default_timeout)
+        reply, jpeg = reply if isinstance(reply, tuple) else (reply, None)
+        return reply["valid"], jpeg, {k: reply[k] for k in ("t", "size", "scale")}
+
     def detection_get_img(self, name, type="img", quality=85, max_side=None, timeout=None):
         """The detection's last image as (jpeg_bytes, meta). ``max_side``
         asks the server to downscale so the longest side is at most that

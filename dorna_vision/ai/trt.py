@@ -879,6 +879,16 @@ def _download(url, path, sha256=None):
     os.replace(path + ".tmp", path)
 
 
+# The hand detector: an RF-DETR pickle as the training notebook writes it (class "hand"), made half the size by
+# tools/ship_model.py. It ships in the package: a new model is a new commit.
+_HAND = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model", "hand.pkl")
+
+
+def HAND(**kwargs):
+    """The unit's hand detector: an OD on the built-in model."""
+    return OD(_HAND, **kwargs)
+
+
 _FOREIGN_OBJECT = {
     # One graph: input (2, 3, H, W) = [reference, current], each the camera frame at half size (the scale it was
     # trained at), H and W multiples of 8; output "diff" (1, H/8, W/8): how different each cell is, 0..1.
@@ -967,8 +977,8 @@ class FOREIGN_OBJECT(object):
 def fetch():
     """
     The unit's built-in models, ready: PP-OCRv6 and the classifier backbones
-    downloaded (pinned, checksum verified) into the cache, the foreign-object
-    model from the package, and their engines prepared — once per unit (and
+    downloaded (pinned, checksum verified) into the cache, the foreign-object and
+    hand models from the package, and their engines prepared — once per unit (and
     per new model), minutes; after that, nothing. Returns {model: prepare()'s
     result}.
     """
@@ -982,6 +992,7 @@ def fetch():
         _download(spec["url"], os.path.join(_BACKBONE_DIR, name + ".onnx"), spec["sha256"])
         prepared[name] = prepare(_backbone_model(name))
     prepared["foreign_object"] = prepare(_foreign_object_model())
+    prepared["hand"] = prepare(_load_pickle(_HAND))
     return prepared
 
 
