@@ -98,6 +98,11 @@ def test():
     ok("newest: never the same photo twice", all(b > a for a, b in zip(ts, ts[1:])))
     time.sleep(1); ok("newest: not behind after a pause", time.time() - cam.history.newest(ts[-1]).t < 0.6)
 
+    # a live view, from a camera without its own channel for it
+    t = time.time(); jpeg, taken = c.camera_view(SN, t)
+    img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)
+    ok("view: the newest, later than asked, a screen's size", taken > t and img.shape == (1500, 2000, 3) and abs(seen(img) - level(taken)) < 3)
+
     # a watcher's look: what it says it looked at is the ROI it was given, in the camera's pixels
     c.detection_add("look", camera_serial_number=SN, detection={"cmd": "aruco"})
     two = [[[400, 400], [2000, 400], [2000, 1600], [400, 1600]], [[1600, 400], [3200, 400], [3200, 1600], [1600, 1600]]]

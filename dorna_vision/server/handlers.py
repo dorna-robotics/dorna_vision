@@ -16,6 +16,7 @@ executor is resolved from the detection's camera serial number.
 """
 import cv2 as cv
 import numpy as np
+from camera.history import SCALES, unpack
 
 
 # -------------------- hello --------------------
@@ -369,10 +370,8 @@ def camera_get_img(session, args):
 # These three read that memory: they never touch the camera, so they run
 # beside its detections (not in CAMERA_BOUND) and slow none of them.
 
-_SCALES = {1: None, 0.5: cv.IMREAD_REDUCED_COLOR_2, 0.25: cv.IMREAD_REDUCED_COLOR_4}
-
-
-def _history(session, args):
+def _recorder(session, args):
+    """The camera, when it is a continuous one."""
     sn = args.get("serial_number")
     if not sn:
         raise ValueError("serial_number is required")
@@ -381,23 +380,14 @@ def _history(session, args):
         raise ValueError("camera not found: %s" % sn)
     if cam.history is None:
         raise ValueError("camera %s does not record: camera_record first" % sn)
-    return cam.history
+    return cam
 
 
 def _scale(args):
     scale = args.get("scale", 1)
-    if scale not in _SCALES:
+    if scale not in SCALES:
         raise ValueError("scale must be 1, 0.5 or 0.25, got %r" % (scale,))
     return scale
-
-
-def _shrunk(jpeg, scale):
-    """The photo at ``scale``: a JPEG unpacks to a half or a quarter
-    directly, several times faster than the whole picture and a resize."""
-    img = cv.imdecode(np.frombuffer(jpeg, np.uint8), _SCALES[scale] or cv.IMREAD_COLOR)
-    if img is None:
-        raise RuntimeError("a photo in the history does not decode")
-    return img
 
 
 def _shot_meta(shot):
@@ -424,17 +414,26 @@ def camera_photo(session, args):
     for it, at most ``timeout`` s). ``scale`` 1 (as the camera made it),
     0.5 or 0.25 at ``quality``. The reply says when it was taken (``t``),
     its full ``size`` and the camera's settings for it."""
-    history, scale = _history(session, args), _scale(args)
+    history, scale = _recorder(session, args).history, _scale(args)
     shot = history.photo(before=args.get("before"), after=args.get("after"),
                          timeout=float(args.get("timeout", 3.0)))
     jpeg = shot.jpeg
     if scale != 1:
-        ok, buf = cv.imencode(".jpg", _shrunk(jpeg, scale),
+        ok, buf = cv.imencode(".jpg", unpack(jpeg, scale),
                               [int(cv.IMWRITE_JPEG_QUALITY), int(args.get("quality", 90))])
         if not ok:
             raise RuntimeError("jpeg encode failed")
         jpeg = buf.tobytes()
     return ({**_shot_meta(shot), "size": [shot.width, shot.height], "scale": scale}, jpeg)
+
+
+def camera_view(session, args):
+    """A continuous camera's newest picture for a live view, once it is
+    one taken later than ``after`` (time.time(); waits for it): a JPEG of
+    a screen's size (camera.view — the OAK makes it itself). The reply
+    says when it was taken (``t``)."""
+    jpeg, t = _recorder(session, args).view(float(args["after"]), timeout=float(args.get("timeout", 3.0)))
+    return {"t": t}, jpeg
 
 
 def camera_clip(session, args):
@@ -443,21 +442,22 @@ def camera_clip(session, args):
     binary) and all of them as an MP4 at ``scale`` (the rest). ``photo`` /
     ``frames`` say when each was taken; a frame's place in the video is its
     own time since the first."""
-    history, scale = _history(session, args), _scale(args)
+    history, scale = _recorder(session, args).history, _scale(args)
     t0, t1 = float(args["t0"]), float(args["t1"])
     shots = history.between(t0, t1, timeout=float(args.get("timeout", 3.0)))
     last = shots[-1]
-    video = _mp4([(s.t, _shrunk(s.jpeg, scale)) for s in shots], history.fps)
+    video = _mp4([(s.t, unpack(s.jpeg, scale)) for s in shots], history.fps)
     return ({"photo": _shot_meta(last), "photo_bytes": len(last.jpeg),
              "frames": [_shot_meta(s) for s in shots],
              "size": [last.width, last.height], "scale": scale}, last.jpeg + video)
 
 
 def detection_photo(session, args):
-    """Run a detection on a continuous camera's photo out of its memory:
-    the newest, once it is one taken later than ``after`` (time.time();
-    waits for it), at ``scale``. For something that looks all the time: the camera is not
-    asked, so it runs beside every other detection. ``roi`` as the
+    """Run a detection on a continuous camera's newest picture, once it is
+    one taken later than ``after`` (time.time(); waits for it), at
+    ``scale`` (camera.look: the OAK has a small channel for 0.25). For
+    something that looks all the time: the camera is not asked for a
+    photo, so it runs beside every other detection. ``roi`` as the
     detection's, in the camera's pixels, for this run. -> ``valid`` (the
     camera's pixels), ``t``, ``size``, ``area`` (the outlines of what was
     looked at, [] = everything); with ``img`` True, or when something
@@ -467,11 +467,11 @@ def detection_photo(session, args):
         raise ValueError("name is required")
     det = session.detection_get(name)
     scale = _scale(args)
-    history = _history(session, {"serial_number": session.detection_camera_serial_number(name)})
-    shot = history.newest(float(args["after"]), timeout=float(args.get("timeout", 3.0)))
-    valid, area = det.run_photo(_shrunk(shot.jpeg, scale), shot.t, scale, roi=args.get("roi"))
-    reply = {"name": name, "valid": _to_jsonable(valid), "t": shot.t,
-             "size": [shot.width, shot.height], "scale": scale, "area": area}
+    cam = _recorder(session, {"serial_number": session.detection_camera_serial_number(name)})
+    img, t, size = cam.look(float(args["after"]), scale, timeout=float(args.get("timeout", 3.0)))
+    valid, area = det.run_photo(img, t, scale, roi=args.get("roi"))
+    reply = {"name": name, "valid": _to_jsonable(valid), "t": t,
+             "size": list(size), "scale": scale, "area": area}
     if not valid and not args.get("img"):
         return reply
     ok, buf = cv.imencode(".jpg", det.img, [int(cv.IMWRITE_JPEG_QUALITY), 80])
@@ -949,6 +949,7 @@ HANDLERS = {
     "camera_wb": camera_wb,
     "camera_record": camera_record,
     "camera_photo": camera_photo,
+    "camera_view": camera_view,
     "camera_clip": camera_clip,
     "detection_photo": detection_photo,
     "camera_get_img": camera_get_img,
