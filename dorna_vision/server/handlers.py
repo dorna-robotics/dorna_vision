@@ -69,6 +69,12 @@ def camera_add(session, args):
     serial here, at the edge, and the ip is passed through to connect()
     — which uses it to reach the camera directly rather than relying on
     broadcast discovery.
+
+    An open camera asked for with other settings (stream, mode, K, ...)
+    is opened again with them; not while another client uses it: the reply
+    then says ``kept`` — each setting with what was ``asked`` and what it
+    is ``open`` with, and the clients in ``used_by``. ``hold`` False: only
+    a look (a preview): takes an open camera as it is, holds nobody up.
     """
     args = dict(args)
     serial_number = args.get("serial_number")
@@ -78,8 +84,8 @@ def camera_add(session, args):
             raise ValueError("serial_number is required (or ip, for a network camera)")
         serial_number = _serial_for_ip(session, ip)
         args["serial_number"] = serial_number
-    session.camera_add(**args)
-    return {"serial_number": serial_number}
+    kept = session.camera_add(**args)
+    return {"serial_number": serial_number, **({"kept": kept} if kept else {})}
 
 
 def _serial_for_ip(session, ip):

@@ -50,10 +50,15 @@ class _AutoRecoveringCamera:
 
 class CameraPool(object):
     """
-    Ref-counted pool of camera.Camera instances keyed by serial number.
+    The open cameras, camera.Camera instances keyed by serial number. A
+    camera stays open when the client that added it leaves: the next
+    launch does not wait for it.
 
-    - acquire() connects on first add, increments ref on subsequent adds
-    - release() decrements ref and closes when zero
+    - acquire() connects on first add; asked with other settings than it
+      was opened with, it opens the camera again — unless another client
+      that is connected uses it (``use`` / ``leave``): then it stays as it
+      is, and the caller is told
+    - release() closes it, whoever uses it
     - executor(serial_number) returns a single-worker executor scoped to that
       camera so frame grabs and detections on the same camera serialize,
       while different cameras run in parallel
@@ -75,7 +80,9 @@ class CameraPool(object):
     ):
         self._lock = threading.Lock()
         self._cameras = {}      # serial_number -> Camera | UEyeXS
-        self._refs = {}         # serial_number -> int
+        self._opened = {}       # serial_number -> the settings it was opened with
+        self._users = {}        # serial_number -> the connected sessions that use it
+        self._opening = threading.Lock()    # one camera opens or closes at a time
         self._executors = {}    # serial_number -> ThreadPoolExecutor(max_workers=1)
         self._adapters = {}     # serial_number -> MQTTDeviceAdapter
         self._recovers = {}     # serial_number -> AutoRecover
@@ -116,7 +123,59 @@ class CameraPool(object):
         with self._lock:
             return self._types.get(serial_number)
 
-    def acquire(self, serial_number, **connect_kwargs):
+    # Applied to the open camera (acquire), or no setting of it.
+    NOT_OPENING = ("focus", "wb", "exposure", "gain", "ip", "max_tries", "raise_on_fail",
+                   "recover_on_fail", "device_wait_sec")
+
+    def _changed(self, serial_number, connect_kwargs):
+        """The settings the caller states that the open camera was not
+        opened with: {name: (asked, open with)}. One it leaves out is not
+        asked for; None is the camera's default, as when it was left out."""
+        opened = self._opened[serial_number]
+        return {k: (v, opened.get(k)) for k, v in connect_kwargs.items()
+                if k not in self.NOT_OPENING and v != opened.get(k)}
+
+    def use(self, serial_number, session):
+        """``session`` works with this camera, until it leaves."""
+        with self._lock:
+            if serial_number in self._cameras:
+                self._users[serial_number].add(session)
+
+    def leave(self, session):
+        """The client is gone; its cameras stay open."""
+        with self._lock:
+            for users in self._users.values():
+                users.discard(session)
+
+    def acquire(self, serial_number, session=None, hold=True, **connect_kwargs):
+        """The camera, open -> (camera, kept). ``kept``: the settings asked
+        for that it does not have, because the clients ``used_by`` use it
+        with others; None when it has them all. ``hold`` False: only a
+        look — an open camera is taken as it is, and nobody waits for the
+        caller to leave."""
+        with self._opening:
+            kept = None
+            with self._lock:
+                cam = self._cameras.get(serial_number)
+                if cam is not None and not hold:
+                    return cam, None
+                changed = self._changed(serial_number, connect_kwargs) if cam is not None else {}
+                # the caller's own detections hold the open camera too
+                others = [s for s in self._users.get(serial_number, ())
+                          if s is not session or s.detects_on(serial_number)]
+            if changed and others:
+                kept = {"settings": {k: {"asked": a, "open": o} for k, (a, o) in changed.items()},
+                        "used_by": sorted({str(getattr(s, "peer_ip", None)) for s in others})}
+            elif changed:
+                log.info("CameraPool: %s opens again, changed: %s", serial_number, ", ".join(changed))
+                self._close(serial_number)
+            cam = self._acquire(serial_number, **connect_kwargs)
+            if hold and session is not None:
+                self.use(serial_number, session)
+            return cam, kept
+
+    def _acquire(self, serial_number, **connect_kwargs):
+        opened = {k: v for k, v in connect_kwargs.items() if k not in self.NOT_OPENING}
         ctype = connect_kwargs.pop("type", "d405") or "d405"
         cls = CAMERA_TYPES.get(ctype)
         if cls is None:
@@ -124,7 +183,6 @@ class CameraPool(object):
                 "unknown camera type %r (known: %s)" % (ctype, sorted(CAMERA_TYPES)))
         with self._lock:
             if serial_number in self._cameras:
-                self._refs[serial_number] += 1
                 cam = self._cameras[serial_number]
                 # Idempotent hit: the camera keeps its running connection,
                 # but RUNTIME-applyable authored intent must still win —
@@ -135,8 +193,7 @@ class CameraPool(object):
                 # STATES them: a number pins it, None is the camera's auto
                 # (camera_cfg's explicit "auto"); a caller that leaves the
                 # key out (the GUI's Add: serial only) leaves it as it is.
-                # Stream/mode changes still need a remove/re-add; those
-                # genuinely re-open the device.
+                # The other settings need the camera opened again: acquire.
                 for key, method in (("focus", "focus_apply"),
                                     ("wb", "white_balance")):
                     cfg = connect_kwargs.get(key)
@@ -192,7 +249,8 @@ class CameraPool(object):
                     % (serial_number, f" — {why}" if why else ""))
 
             self._cameras[serial_number] = cam
-            self._refs[serial_number] = 1
+            self._opened[serial_number] = opened
+            self._users[serial_number] = set()
             self._types[serial_number] = ctype
             self._executors[serial_number] = ThreadPoolExecutor(max_workers=1)
 
@@ -272,15 +330,16 @@ class CameraPool(object):
             log.info("CameraPool: device bus -> %s:%s", host, port)
 
     def release(self, serial_number):
+        with self._opening:
+            self._close(serial_number)
+
+    def _close(self, serial_number):
         with self._lock:
             if serial_number not in self._cameras:
                 return
-            self._refs[serial_number] -= 1
-            if self._refs[serial_number] > 0:
-                return
-
             cam = self._cameras.pop(serial_number)
-            self._refs.pop(serial_number, None)
+            self._opened.pop(serial_number, None)
+            self._users.pop(serial_number, None)
             self._types.pop(serial_number, None)
             self._recording.pop(serial_number, None)
             executor = self._executors.pop(serial_number, None)
@@ -350,7 +409,8 @@ class CameraPool(object):
             adapters = dict(self._adapters)
             recovers = dict(self._recovers)
             self._cameras.clear()
-            self._refs.clear()
+            self._opened.clear()
+            self._users.clear()
             self._executors.clear()
             self._adapters.clear()
             self._recovers.clear()

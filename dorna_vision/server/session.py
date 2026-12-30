@@ -10,10 +10,11 @@ class ClientSession(object):
     Owns:
       - a detection pool keyed by client-supplied name, scoped to this client
 
-    Cameras and robots are server-global. Adding them does not tie them to
-    this client, and disconnecting does not release them. They live until
-    somebody explicitly calls camera_remove / robot_remove, or the server
-    shuts down.
+    Cameras and robots are server-global. Disconnecting does not release
+    them: they live until somebody calls camera_remove / robot_remove, or
+    the server shuts down. While this client is connected, a camera it
+    added or has a detection on is not opened again with other settings
+    (CameraPool.acquire).
     """
 
     def __init__(self, camera_pool, robot_pool, captures_dir):
@@ -35,8 +36,10 @@ class ClientSession(object):
 
     # ---------------- camera (server-global) ----------------
 
-    def camera_add(self, serial_number, **connect_kwargs):
-        return self.camera_pool.acquire(serial_number, **connect_kwargs)
+    def camera_add(self, serial_number, hold=True, **connect_kwargs):
+        """-> the settings asked for that the camera does not have (None:
+        it has them all), CameraPool.acquire."""
+        return self.camera_pool.acquire(serial_number, self, hold, **connect_kwargs)[1]
 
     def camera_remove(self, serial_number):
         self.camera_pool.release(serial_number)
@@ -103,6 +106,8 @@ class ClientSession(object):
         with self._lock:
             self._detections[name] = det
             self._detection_camera_serial[name] = camera_serial_number
+        if camera_serial_number is not None:
+            self.camera_pool.use(camera_serial_number, self)
         return det
 
     def detection_get(self, name):
@@ -115,6 +120,10 @@ class ClientSession(object):
     def detection_camera_serial_number(self, name):
         with self._lock:
             return self._detection_camera_serial.get(name)
+
+    def detects_on(self, camera_serial_number):
+        with self._lock:
+            return camera_serial_number in self._detection_camera_serial.values()
 
     def detection_remove(self, name):
         with self._lock:
@@ -151,6 +160,7 @@ class ClientSession(object):
         """Called when the websocket disconnects. Releases this client's
         detections and ends its continuous cameras (on each camera's own
         executor: the thread that calls this must not wait for a camera)."""
+        self.camera_pool.leave(self)
         for sn in self._recording:
             ex = self.camera_pool.executor(sn)
             if ex is not None:

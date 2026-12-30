@@ -11,6 +11,8 @@ like is in the table.
 |---|---|---|
 | `openvino_regression.py save\|check <results.json>` (a Pi, from the repo root) | every OpenVINO model type, OCR and barcodes on the example models and images, through `Detection` — against a recording made before a change | every case `ok` |
 | `server_test.py <host:port> <cmd>:<model.pkl>:<image> … [refuse:<model.pkl>:x]` + a running server | each model prepared (then again: nothing to build), shipped as the playground ships it, run, its results the shape of its type; a file that is no model of this unit's engine refused | every case `ok`, exit 0 |
+| `history_test.py` | a continuous camera through a real server: photos, clips, the live video (a fake camera) | `ALL PASSED` |
+| `pool_test.py` | an open camera asked for with other settings: opened again, or kept and said so (a fake camera) | `ALL PASSED` |
 
 On the Pi: `openvino_regression.py` with the example models
 (`example/model/pi/`); `server_test.py` against a server on a free port

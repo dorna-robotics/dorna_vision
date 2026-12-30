@@ -565,6 +565,12 @@ class VisionClient(object):
         return self._send("camera_list", {}, timeout=timeout).get("devices", [])
 
     def camera_add(self, serial_number, timeout=None, **connect_kwargs):
+        """Open the camera on the server, or take the open one. Settings
+        it was not opened with (``stream``, ``mode``, ``K``, ...) open it
+        again; when another client uses it, it stays as it is and the
+        reply has ``kept``: {"settings": {name: {"asked", "open"}},
+        "used_by": [addresses]}. ``hold=False``: only a look, takes an
+        open camera as it is."""
         args = dict(connect_kwargs)
         args["serial_number"] = serial_number
         return self._send("camera_add", args, timeout=timeout)

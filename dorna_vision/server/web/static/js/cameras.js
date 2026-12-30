@@ -523,8 +523,9 @@ async function submitAddModal() {
   }
 
   try {
-    await _vc.cameraAdd(sn, kwargs, { timeout: 60000 });
-    toast(`Added ${sn}`, "ok");
+    const { kept } = await _vc.cameraAdd(sn, kwargs, { timeout: 60000 });
+    if (kept) toast(`${sn} keeps its ${Object.keys(kept.settings).join(", ")}: ${kept.used_by.join(", ")} uses it.`, "warn");
+    else toast(`Added ${sn}`, "ok");
     await refreshList();
     // Grab and display the first frame so the card lands populated.
     const card = document.querySelector(`.cam-card[data-sn="${CSS.escape(sn)}"]`);

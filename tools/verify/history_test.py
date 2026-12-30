@@ -156,7 +156,7 @@ def test():
     ok("a second client keeps it recording", cam.history is not None and cam.history.fps == 2)
     d.close(); time.sleep(2)
     ok("the last client gone: it stops", cam.history is None)
-    print("FAILED: %s" % FAILS if FAILS else "ALL PASSED")
+    print("FAILED: %s" % FAILS if FAILS else "ALL PASSED", flush=True)
 
 
 def run():
