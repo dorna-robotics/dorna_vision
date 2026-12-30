@@ -24,7 +24,6 @@ camera without one, the photos of its history, encoded here.
 import asyncio
 import ctypes
 import io
-import ipaddress
 import json
 import os
 import signal
@@ -147,15 +146,13 @@ def flv(video):
 
 
 class CameraVideoHandler(tornado.web.RequestHandler):
-    """``GET /live/<serial>.flv`` — the camera's video as it comes. For
-    go2rtc: this unit only."""
+    """``GET /live/<serial>.flv`` — the camera's video as it comes: for
+    go2rtc, and for a workspace that records it."""
 
     def initialize(self, camera_pool):
         self.camera_pool = camera_pool
 
     async def get(self, sn):
-        if not ipaddress.ip_address(self.request.remote_ip).is_loopback:
-            raise tornado.web.HTTPError(403)
         cam = self.camera_pool.get(sn)
         if cam is None or cam.history is None:
             raise tornado.web.HTTPError(404, "%s is not a continuous camera", sn)
