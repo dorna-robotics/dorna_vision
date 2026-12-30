@@ -712,11 +712,13 @@ class Detection(object):
                 return self._vlm_run_images(list(data), **kwargs)
             return self._run(data=data, **kwargs)
 
-    def run_photo(self, img, t, scale, roi=None):
+    def run_photo(self, img, t, scale, roi=None, optics=None):
         """Run on a photo already taken: ``img`` at ``scale`` of the
         camera's size (1, 0.5, 0.25), taken at ``t``. ``roi`` (default the
         detection's own) and every result are in the camera's own pixels.
-        The camera is not touched. -> (the results, the outlines of what was
+        The camera is not touched. ``optics``: ``K``, ``D`` and
+        ``camera_in_world`` of the photo, for a cmd that measures (cam_fit;
+        at scale 1, K is the full photo's). -> (the results, the outlines of what was
         looked at: ROI.outlines)"""
         def sized(v, by):                       # a point, a polygon, or several
             return float(v) * by if np.ndim(v) == 0 else [sized(x, by) for x in v]
@@ -730,7 +732,7 @@ class Detection(object):
                 area["offset"] = int(round(area["offset"] * scale))
             try:
                 self.roi = area
-                valid = self._run(data={self.feed: img, "timestamp": t})
+                valid = self._run(data={self.feed: img, "timestamp": t, **(optics or {})})
             finally:
                 self.roi = own
             for r in valid:

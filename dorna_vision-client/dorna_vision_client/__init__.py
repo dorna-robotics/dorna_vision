@@ -872,11 +872,12 @@ class VisionClient(object):
         n = reply["photo_bytes"]
         return binary[n:], binary[:n], {k: reply[k] for k in ("frames", "photo", "size", "scale")}
 
-    def detection_photo(self, name, after, scale=0.25, roi=None, img=False, timeout=3):
+    def detection_photo(self, name, after, scale=0.25, roi=None, img=False, timeout=3, camera_in_world=None):
         """Run the detection on a continuous camera's newest photo, once it
         is one taken later than ``after`` (time.time(); pass the last
         ``t`` and no photo comes twice), out of the server's memory: the
-        camera is not asked, no other detection waits. ``roi`` and the results are in
+        camera is not asked, no other detection waits. ``camera_in_world``: where
+        the lens is, for cam_fit (at scale 1). ``roi`` and the results are in
         the camera's pixels. Returns ``(results, jpeg, meta)``: the jpeg is
         the picture as the detection draws it, when something was found or
         with ``img=True``, else None; meta: ``t``, ``size``, ``scale``,
@@ -885,6 +886,8 @@ class VisionClient(object):
         args = {"name": name, "after": after, "scale": scale, "img": img, "timeout": timeout}
         if roi is not None:
             args["roi"] = roi
+        if camera_in_world is not None:
+            args["camera_in_world"] = [float(v) for v in camera_in_world]
         reply = self._send("detection_photo", args, timeout=timeout + self._default_timeout)
         reply, jpeg = reply if isinstance(reply, tuple) else (reply, None)
         return reply["valid"], jpeg, {k: reply[k] for k in ("t", "size", "scale", "area")}

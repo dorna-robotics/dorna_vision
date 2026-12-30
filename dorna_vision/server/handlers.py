@@ -455,7 +455,8 @@ def detection_photo(session, args):
     ``scale`` (camera.look: the OAK has a small channel for 0.25). For
     something that looks all the time: the camera is not asked for a
     photo, so it runs beside every other detection. ``roi`` as the
-    detection's, in the camera's pixels, for this run. -> ``valid`` (the
+    detection's, in the camera's pixels, for this run.
+    ``camera_in_world``: where the lens is (cam_fit starts there; scale 1). -> ``valid`` (the
     camera's pixels), ``t``, ``size``, ``area`` (the outlines of what was
     looked at, [] = everything); with ``img`` True, or when something
     was found, the picture as the detection draws it (a JPEG)."""
@@ -466,7 +467,12 @@ def detection_photo(session, args):
     scale = _scale(args)
     cam = _recorder(session, {"serial_number": session.detection_camera_serial_number(name)})
     img, t, size = cam.look(float(args["after"]), scale, timeout=float(args.get("timeout", 3.0)))
-    valid, area = det.run_photo(img, t, scale, roi=args.get("roi"))
+    optics = None
+    if args.get("camera_in_world") is not None:
+        if scale != 1:
+            raise ValueError("camera_in_world needs scale 1: K belongs to the full photo")
+        optics = {"K": np.array(cam.get_K()), "D": np.array(cam.get_D()), "camera_in_world": args["camera_in_world"]}
+    valid, area = det.run_photo(img, t, scale, roi=args.get("roi"), optics=optics)
     reply = {"name": name, "valid": _to_jsonable(valid), "t": t,
              "size": list(size), "scale": scale, "area": area}
     if not valid and not args.get("img"):
