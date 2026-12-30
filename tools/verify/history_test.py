@@ -98,10 +98,31 @@ def test():
     ok("newest: never the same photo twice", all(b > a for a, b in zip(ts, ts[1:])))
     time.sleep(1); ok("newest: not behind after a pause", time.time() - cam.history.newest(ts[-1]).t < 0.6)
 
-    # a live view, from a camera without its own channel for it
-    t = time.time(); jpeg, taken = c.camera_view(SN, t)
-    img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)
-    ok("view: the newest, later than asked, a screen's size", taken > t and img.shape == (1500, 2000, 3) and abs(seen(img) - level(taken)) < 3)
+    # the live video (server/live.py), of a camera that makes none itself: every photo, at its own time
+    import av, json as J, urllib.error, urllib.request
+    from tornado.websocket import websocket_connect
+    u = "http://127.0.0.1:%d/live/" % PORT
+    with urllib.request.urlopen(u + SN + ".flv", timeout=10) as r:
+        t, got = time.time(), []
+        for f in av.open(r, format="flv").decode(video=0):
+            got.append((float(f.pts * f.time_base), f.width, f.height))
+            if len(got) == 8: break
+    step = np.diff([g[0] for g in got])
+    ok("live: the video is the photos, 5 a second", got[0][1:] == (2000, 1500) and 0.15 < np.mean(step) < 0.3, step)
+    try:
+        urllib.request.urlopen(u + "nobody.flv", timeout=5); ok("live: no such camera refused", False)
+    except urllib.error.HTTPError as ex:
+        ok("live: no such camera refused", ex.code == 404)
+
+    async def watch():                              # as a page does, through go2rtc: the fallback's video
+        ws = await websocket_connect("ws://127.0.0.1:%d/live/ws?camera=%s" % (PORT, SN))
+        await ws.write_message(J.dumps({"type": "mse", "value": "avc1.640029,avc1.42001f"}))
+        n = 0
+        while n < 3:
+            m = await asyncio.wait_for(ws.read_message(), 10)
+            n += isinstance(m, bytes)
+        ws.close(); return n
+    ok("live: a page gets it from go2rtc", asyncio.run(watch()) == 3)
 
     # a watcher's look: what it says it looked at is the ROI it was given, in the camera's pixels
     c.detection_add("look", camera_serial_number=SN, detection={"cmd": "aruco"})
@@ -148,4 +169,4 @@ def run():
 
 
 threading.Thread(target=run, daemon=True).start()       # the server needs the main thread (signals)
-asyncio.run(app.run_server(host="127.0.0.1", port=PORT, mqtt_enabled=False))
+asyncio.run(app.run_server(host="127.0.0.1", port=PORT, mqtt_enabled=False, webrtc_port=8557))

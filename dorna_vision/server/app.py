@@ -10,6 +10,7 @@ import tornado.web
 from .pools import CameraPool, RobotPool
 from .ws_handler import VisionWSHandler
 from .mqtt_relay import MQTTDeviceObserver
+from .live import WEBRTC_PORT, CameraVideoHandler, Go2rtc, LiveHandler, PlayerHandler
 from .files import FilesHandler, FilesSocket, UploadHandler, default_captures_dir, ensure_root
 from . import system
 
@@ -116,7 +117,7 @@ WS_PING_INTERVAL_S = 20
 WS_PING_TIMEOUT_S = 60
 
 
-def make_app(camera_pool, robot_pool, default_executor, captures_dir):
+def make_app(camera_pool, robot_pool, default_executor, captures_dir, go2rtc):
     return tornado.web.Application([
         (r"/ws", VisionWSHandler, {
             "camera_pool": camera_pool,
@@ -135,6 +136,10 @@ def make_app(camera_pool, robot_pool, default_executor, captures_dir):
         (r"/api/unit", UnitHandler),
         (r"/api/system", SystemHandler, {"camera_pool": camera_pool}),
         (r"/api/system/log", SystemLogHandler),
+        # The live video of a continuous camera (live.py).
+        (r"/live/ws", LiveHandler, {"camera_pool": camera_pool, "go2rtc": go2rtc}),
+        (r"/live/player.js", PlayerHandler),
+        (r"/live/([^/]+)\.flv", CameraVideoHandler, {"camera_pool": camera_pool}),
         # SPA fallback: any path that isn't /ws or /static/* serves index.html
         # so /, /cameras, /robots, /playground all render the same shell and
         # the client-side router picks the section.
@@ -147,7 +152,7 @@ def make_app(camera_pool, robot_pool, default_executor, captures_dir):
 
 async def run_server(host="0.0.0.0", port=DEFAULT_PORT, max_workers=8,
                      mqtt_enabled=True, mqtt_broker_host=None, mqtt_broker_port=None,
-                     captures_dir=None):
+                     captures_dir=None, webrtc_port=WEBRTC_PORT):
     # Capture the running loop so cross-thread broadcasts can schedule on it.
     VisionWSHandler.set_ioloop(asyncio.get_running_loop())
 
@@ -176,7 +181,8 @@ async def run_server(host="0.0.0.0", port=DEFAULT_PORT, max_workers=8,
     VisionWSHandler.set_observer(observer)
 
     captures = ensure_root(captures_dir or default_captures_dir())
-    app = make_app(camera_pool, robot_pool, default_executor, captures)
+    go2rtc = Go2rtc(port, webrtc_port)
+    app = make_app(camera_pool, robot_pool, default_executor, captures, go2rtc)
     try:
         # The read buffer holds a whole websocket frame: sized to the
         # largest one the handler accepts (Tornado's default, 100 MB, is
@@ -209,6 +215,7 @@ async def run_server(host="0.0.0.0", port=DEFAULT_PORT, max_workers=8,
         await stop_event.wait()
     finally:
         print("shutting down...")
+        go2rtc.close()
         default_executor.shutdown(wait=True)
         camera_pool.shutdown()
         robot_pool.shutdown()

@@ -427,15 +427,6 @@ def camera_photo(session, args):
     return ({**_shot_meta(shot), "size": [shot.width, shot.height], "scale": scale}, jpeg)
 
 
-def camera_view(session, args):
-    """A continuous camera's newest picture for a live view, once it is
-    one taken later than ``after`` (time.time(); waits for it): a JPEG of
-    a screen's size (camera.view — the OAK makes it itself). The reply
-    says when it was taken (``t``)."""
-    jpeg, t = _recorder(session, args).view(float(args["after"]), timeout=float(args.get("timeout", 3.0)))
-    return {"t": t}, jpeg
-
-
 def camera_clip(session, args):
     """What a continuous camera saw from ``t0`` to ``t1``, as one reply:
     the photo nearest to ``t1`` in full (the first ``photo_bytes`` of the
@@ -949,7 +940,6 @@ HANDLERS = {
     "camera_wb": camera_wb,
     "camera_record": camera_record,
     "camera_photo": camera_photo,
-    "camera_view": camera_view,
     "camera_clip": camera_clip,
     "detection_photo": detection_photo,
     "camera_get_img": camera_get_img,

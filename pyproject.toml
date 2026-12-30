@@ -24,7 +24,7 @@ dependencies = [
     "shapely",
     "pyyaml",              # config files (dorna_vision.config); the TensorRT OCR models' own config
     "tornado",
-    "av",                  # the MP4 of camera_clip (its wheel carries FFmpeg + x264, on Pi and Jetson)
+    "av>=14",              # the MP4 of camera_clip, the live video (its wheel carries FFmpeg + x264, on Pi and Jetson)
     "paho-mqtt>=2.0",      # device health publishing per docs/device-mqtt-spec.md
     "dorna_devices>=0.1",  # device protocol + MQTTDeviceAdapter + AutoRecover
     #"camera",              # Dorna RealSense camera API (server/pools.py)
@@ -61,6 +61,7 @@ dorna_vision = [
     "model/ocr/*",
     "model/foreign_object.onnx",
     "model/hand.pkl",
+    "live/*",
     "server/web/index.html",
     "server/web/static/*",
     "server/web/static/**/*",

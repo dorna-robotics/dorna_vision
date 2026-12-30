@@ -855,14 +855,6 @@ class VisionClient(object):
         reply, binary = self._send("camera_photo", args, timeout=timeout + self._default_timeout)
         return binary, {k: v for k, v in reply.items() if k not in ("id", "stat", "binary_follows")}
 
-    def camera_view(self, serial_number, after, timeout=3):
-        """A continuous camera's newest picture for a live view, once it is
-        one taken later than ``after`` (pass the last ``t`` and none comes
-        twice): ``(jpeg bytes, t)``, about 1600-2000 px wide."""
-        reply, jpeg = self._send("camera_view", {"serial_number": serial_number, "after": after, "timeout": timeout},
-                                 timeout=timeout + self._default_timeout)
-        return jpeg, reply["t"]
-
     def camera_clip(self, serial_number, t0, t1, scale=0.5, timeout=3):
         """What the camera saw from ``t0`` to ``t1``: ``(mp4 bytes, jpeg
         bytes, meta)`` — the video at ``scale``, the last photo in full, and
