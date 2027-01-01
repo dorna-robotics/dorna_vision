@@ -46,7 +46,6 @@ class FakeCamera(Recording):
         img[1000:2000, 1000:3000] = level(t)
         return (None,) * 5 + (img, None, None, t)
 
-    def on_hardware_available(self, fn): pass
     def on_state_change(self, fn): pass
     def _set_state(self, *a): pass
     def recover(self): return True

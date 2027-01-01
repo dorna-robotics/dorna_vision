@@ -18,7 +18,8 @@ from dorna_vision.server import app, pools
 from dorna_vision_client import VisionClient
 
 PORT, SN = 4998, "fake"
-FAILS, OPENED, CLOSED = [], [], []
+FAILS, OPENED, CLOSED, RECOVERED = [], [], [], []
+PLUGGED = {"in": True}
 
 
 def ok(label, cond, info=""):
@@ -40,10 +41,12 @@ class FakeCamera(Recording):
         time.sleep(0.05)
         return (None,) * 5 + (np.zeros((60, 80, 3), np.uint8), None, None, time.time())
 
-    def on_hardware_available(self, fn): pass
     def on_state_change(self, fn): pass
     def _set_state(self, *a): pass
-    def recover(self): return True
+    def recover(self):
+        RECOVERED.append(PLUGGED["in"])
+        self.state, self.msg = ("ok", "") if PLUGGED["in"] else ("down", "not on USB")
+        return PLUGGED["in"]
     def close(self): self.record_stop(); CLOSED.append(self.stream)
 
 
@@ -93,6 +96,16 @@ def test():
     ok("the caller's own detection keeps it too", now() == s10 and "kept" in r)
     a.detection_remove("d"); r = a.camera_add(SN, type="fake", stream=s15)
     ok("... until it is removed", now() == s15 and "kept" not in r)
+
+    cam = POOL["pool"].get(SN); n = len(OPENED)
+    cam.state, cam.msg, PLUGGED["in"] = "down", "USB disconnected", False
+    try: a.camera_add(SN, type="fake", stream=s15); said = ""
+    except Exception as ex: said = str(ex)
+    ok("down and unplugged: adding it says why", "not on USB" in said and cam.state == "down", said)
+    PLUGGED["in"] = True; k = len(RECOVERED); time.sleep(4)
+    ok("plugged in again: nobody reconnects it", cam.state == "down" and len(RECOVERED) == k)
+    a.camera_add(SN, type="fake", stream=s15)
+    ok("added again: it is recovered, not opened anew", cam.state == "ok" and len(OPENED) == n)
 
     b = client(); b.camera_add(SN, type="fake", stream=s15); b.camera_remove(SN)
     ok("remove closes it, however often it was added", now() is None and len(OPENED) == len(CLOSED))

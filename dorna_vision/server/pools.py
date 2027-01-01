@@ -6,7 +6,7 @@ from typing import Optional
 from camera import Camera, UEyeXS, HikRobot, Oak
 from dorna2 import Dorna
 
-from dorna_devices import MQTTDeviceAdapter, AutoRecover
+from dorna_devices import MQTTDeviceAdapter
 
 
 log = logging.getLogger(__name__)
@@ -25,29 +25,6 @@ CAMERA_TYPES = {
 }
 
 
-class _AutoRecoveringCamera:
-    """Thin wrapper that routes recover() through an AutoRecover loop.
-
-    MQTTDeviceAdapter calls ``device.recover()`` on operator-initiated
-    cmds and expects a bool back. We swap the single-attempt behavior
-    for a non-blocking trigger of the retry loop — same path as hotplug
-    recovery, so operator and automatic flows share one mechanism.
-    Returns True (queued); the actual outcome flows through state events.
-    """
-
-    def __init__(self, cam, auto_recover):
-        self._cam = cam
-        self._auto = auto_recover
-
-    def __getattr__(self, name):
-        # Delegate everything not overridden to the real Camera.
-        return getattr(self._cam, name)
-
-    def recover(self):
-        self._auto.trigger()
-        return True
-
-
 class CameraPool(object):
     """
     The open cameras, camera.Camera instances keyed by serial number. A
@@ -64,10 +41,12 @@ class CameraPool(object):
       while different cameras run in parallel
 
     Each acquired camera is also wrapped in an MQTTDeviceAdapter that
-    publishes its health (info + state) per docs/device-guide.md, and
-    an AutoRecover loop that auto-retries reconnection when the camera's
-    USB comes back. Pass ``mqtt_enabled=False`` to disable (e.g. unit
-    tests, dev boxes with no broker reachable).
+    publishes its health (info + state) per docs/device-guide.md. A
+    camera that is down is reconnected when somebody asks: Recover on
+    its card, or a client that adds it again (a launch, the vision
+    server's Recover). Never by itself (device-guide §5). Pass
+    ``mqtt_enabled=False`` for no bus (e.g. unit tests, dev boxes with no
+    broker reachable).
     """
 
     def __init__(
@@ -85,7 +64,6 @@ class CameraPool(object):
         self._opening = threading.Lock()    # one camera opens or closes at a time
         self._executors = {}    # serial_number -> ThreadPoolExecutor(max_workers=1)
         self._adapters = {}     # serial_number -> MQTTDeviceAdapter
-        self._recovers = {}     # serial_number -> AutoRecover
         self._types = {}        # serial_number -> "d405" | "ueye_xs"
         self._recording = {}    # serial_number -> the sessions that want it continuous
 
@@ -184,6 +162,8 @@ class CameraPool(object):
         with self._lock:
             if serial_number in self._cameras:
                 cam = self._cameras[serial_number]
+                if cam.state != "ok" and not cam.recover():
+                    raise RuntimeError("camera %s is down — %s" % (serial_number, cam.msg))
                 # Idempotent hit: the camera keeps its running connection,
                 # but RUNTIME-applyable authored intent must still win —
                 # a workspace's camera_cfg focus / wb / exposure / gain
@@ -254,30 +234,10 @@ class CameraPool(object):
             self._types[serial_number] = ctype
             self._executors[serial_number] = ThreadPoolExecutor(max_workers=1)
 
-            # Self-healing reconnect loop. The camera SDK fires
-            # ``on_hardware_available`` from its hotplug callback when our
-            # USB serial reappears on the bus; AutoRecover.trigger() runs
-            # cam.recover() with exponential backoff and surfaces attempt
-            # counts via cam._set_state. Operator-initiated recoveries
-            # (cmd handler) re-use the same loop — see _make_recoverable
-            # below — so manual + automatic paths share one mechanism.
-            recover = AutoRecover(
-                recover_fn=cam.recover,
-                set_status=cam._set_state,
-                log_label=f"camera:{serial_number}",
-            )
-            cam.on_hardware_available(recover.trigger)
-            self._recovers[serial_number] = recover
-
             if self._mqtt_enabled:
                 try:
-                    # Wrap the camera so MQTTDeviceAdapter's cmd handler
-                    # routes recover() through the AutoRecover loop instead
-                    # of running a single blocking attempt. Same operator
-                    # UX as a hotplug-triggered recover.
-                    publishable = _AutoRecoveringCamera(cam, recover)
                     adapter = MQTTDeviceAdapter(
-                        publishable,
+                        cam,
                         kind="camera",
                         critical=self._mqtt_critical,
                         meta={"serial_number": serial_number},
@@ -315,9 +275,8 @@ class CameraPool(object):
                     except Exception:
                         pass
                 try:
-                    publishable = _AutoRecoveringCamera(cam, self._recovers.get(sn))
                     self._adapters[sn] = MQTTDeviceAdapter(
-                        publishable,
+                        cam,
                         kind="camera",
                         critical=self._mqtt_critical,
                         meta={"serial_number": sn},
@@ -344,14 +303,7 @@ class CameraPool(object):
             self._recording.pop(serial_number, None)
             executor = self._executors.pop(serial_number, None)
             adapter = self._adapters.pop(serial_number, None)
-            recover = self._recovers.pop(serial_number, None)
 
-        if recover is not None:
-            try:
-                recover.stop()
-            except Exception:
-                log.exception("CameraPool: recover.stop() failed for %s",
-                              serial_number)
         if adapter is not None:
             try:
                 adapter.close()
@@ -407,19 +359,12 @@ class CameraPool(object):
             cams = dict(self._cameras)
             execs = dict(self._executors)
             adapters = dict(self._adapters)
-            recovers = dict(self._recovers)
             self._cameras.clear()
             self._opened.clear()
             self._users.clear()
             self._executors.clear()
             self._adapters.clear()
-            self._recovers.clear()
 
-        for recover in recovers.values():
-            try:
-                recover.stop()
-            except Exception:
-                pass
         for adapter in adapters.values():
             try:
                 adapter.close()

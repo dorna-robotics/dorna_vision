@@ -26,7 +26,7 @@ dependencies = [
     "tornado",
     "av>=14",              # the MP4 of camera_clip, the live video (its wheel carries FFmpeg + x264, on Pi and Jetson)
     "paho-mqtt>=2.0",      # device health publishing per docs/device-mqtt-spec.md
-    "dorna_devices>=0.1",  # device protocol + MQTTDeviceAdapter + AutoRecover
+    "dorna_devices>=0.1",  # device protocol + MQTTDeviceAdapter
     #"camera",              # Dorna RealSense camera API (server/pools.py)
     # NOTE: OpenCV (cv2) is a hard runtime requirement but intentionally NOT
     # pinned here — installed/managed separately for this deployment. The code
